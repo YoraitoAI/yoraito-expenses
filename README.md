@@ -1,0 +1,387 @@
+# PRD: yoraito-expenses
+
+## Overview
+
+**Product:** yoraito-expenses
+**Alternative to:** Expensify
+**Category:** Expense Management
+**License:** MIT (open source)
+**Status:** Draft
+**Target Release:** v1.0.0
+
+## Product Vision
+
+yoraito-expenses is an open-source, local-first expense management tool with receipt OCR, approval workflows, and reimbursement tracking. No cloud upload of receipt images. No per-user fees. No data leaving the machine.
+
+## Primary Value Proposition
+
+- **Local Receipt OCR:** tesseract.js runs in the browser. Receipt images never leave the machine.
+- **No Per-User Fees:** Free and open source. Expensify charges $5/user/month.
+- **Approval Workflows:** Configurable multi-level approval chains with audit trails.
+- **Reimbursement Tracking:** Full lifecycle from expense capture to reimbursement payment.
+- **Evidence Trail:** Every expense has receipt, OCR result, category, approval chain, and reimbursement record.
+- **AI Integration:** Embedded AI agent works with any model (local or cloud). AI proposes, code executes.
+
+## AI Integration (Embedded AI Agent)
+
+### What is the AI Agent?
+
+The AI agent is the embedded intelligence layer that ships with every Yoraito micro-solution. AI helps users interact with the tool through natural language, proposes actions, explains results, and guides workflows.
+
+### Model Flexibility
+
+The AI agent works with **whatever model the user has configured**:
+- **Local models:** Ollama, MLX (Apple Silicon), vLLM, llama.cpp
+- **Cloud models:** OpenAI, Anthropic, Google, OpenRouter, or any OpenAI-compatible endpoint
+- **No model lock-in:** The user chooses. AI adapts to the model's capabilities.
+
+### AI Boundary (Non-Negotiable)
+
+- **AI proposes, code executes.** The AI agent never calculates numbers.
+- **No AI-generated numbers.** Every number comes from code/SQL, not the LLM.
+- **Human approval for writes.** AI can propose writes but a human must approve.
+- **Evidence trail.** Every AI action is logged with input, proposed action, approval status, execution result.
+- **Fallback:** If no model is configured, AI features are disabled but the app works normally.
+
+---
+
+## Architecture
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         YORAITO-EXPENSES ARCHITECTURE                       │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+  ┌───────────────────────┐
+  │ Receipt Image (Photo) │
+  └───────────┬───────────┘
+              │ Local upload (no cloud)
+              ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│               LOCAL RUNTIME (Browser + Optional Daemon)                     │
+│                                                                             │
+│ ┌───────────────────┐    ┌────────────────────┐    ┌─────────────────────┐ │
+│ │ tesseract.js OCR  │    │ Categorization     │    │ Approval Engine     │ │
+│ │ (in-browser)      │    │ (vendor matching)  │    │ (configurable)      │ │
+│ └───────────────────┘    └────────────────────┘    └─────────────────────┘ │
+└──────────────────────────────────────┬──────────────────────────────────────┘
+                                        │
+                                        ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         LOCAL STORAGE (DuckDB on Parquet)                   │
+│ path: ~/.yoraito-expenses/data/                                             │
+└──────────────────────────────────────┬──────────────────────────────────────┘
+                                        │
+                                        ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         MCP SERVER (localhost)                              │
+│ Exposes expense operations as MCP tools with skills                          │
+└──────────────────────────────────────┬──────────────────────────────────────┘
+                                        │
+                    ┌───────────────────┴───────────────────┐
+                    ▼                                       ▼
+┌──────────────────────────────────────┐┌─────────────────────────────────────┐
+│ Web UI (React + Tailwind)            ││ CLI / MCP Client                    │
+│ (Browser-based, local)               ││ (Claude, Cursor, OpenCode)          │
+└──────────────────────────────────────┘└─────────────────────────────────────┘
+```
+
+## User Journeys
+
+### Journey 1: Capture and submit an expense
+1. Employee takes a photo of a receipt on their phone
+2. Opens yoraito-expenses web UI
+3. Uploads receipt image
+4. OCR (tesseract.js) extracts: vendor, amount, date, line items
+5. Employee reviews and corrects OCR results
+6. Selects category (auto-suggested based on vendor)
+7. Adds project/department tags
+8. Submits for approval
+9. Manager receives notification
+10. Manager approves or rejects with comment
+11. If approved: expense moves to reimbursement queue
+12. Finance schedules reimbursement (batch run)
+13. Employee receives reimbursement
+
+### Journey 2: Monthly expense report
+1. Finance opens yoraito-expenses
+2. Selects date range (e.g., last month)
+3. Views expense summary by category, department, employee
+4. Identifies top vendors and spending trends
+5. Exports report to Excel/PDF with receipt images
+6. Shares with CFO for review
+
+### Journey 3: Budget tracking
+1. Finance creates budget by category and department
+2. As expenses are submitted, budget vs. actual updates in real-time
+3. When budget reaches 80%, alert is sent
+4. When budget reaches 100%, expenses require additional approval
+5. Monthly budget variance report generated
+
+### Journey 4: Mileage tracking
+1. Employee enters trip: start location, end location, purpose
+2. System calculates distance and reimbursement amount
+3. Mileage expense created and submitted for approval
+4. Approved mileage added to reimbursement queue
+
+---
+
+## Existing Open-Source to Extend (VERIFIED)
+
+| Project | License | Stars | Last Updated | What it does | Usable? |
+|---|---|---|---|---|---|
+| Ledgerly | MIT | 0 | Aug 2026 | Personal budget tracker (no OCR, no approvals) | Barely - study only |
+| Open-Cap-Format-OCF | Other | 195 | Nov 2026 | Open Cap Format standard | Study (standard, not code) |
+
+### Build approach
+Build from scratch. Ledgerly is a personal budget tracker with no OCR or approvals - not a usable base. Study its patterns but do not fork.
+
+---
+
+## Core Functional Requirements
+
+### 1. Expense Capture (from Expensify)
+- Receipt scanning: snap photo, forward to email, upload file, or text receipts (SmartScan OCR)
+- One-click receipt scanning: transcribes merchant, date, amount, currency in seconds
+- Mileage tracking (GPS or manual entry with rate calculation)
+- Travel expenses: flights, hotels, cars, rail
+- Manual entry (amount, vendor, date, category, description)
+- Email ingestion (forward receipts to dedicated address)
+- Multi-currency (currency per expense, exchange rate snapshot at entry time)
+
+### 2. Expense Reports (from Expensify)
+- Automatically create, submit, approve, and reimburse expenses
+- Reports file themselves and sync with accounting
+- Customizable workflows (approval chains by department, role, amount)
+- Real-time policy checks (flag issues the moment they happen)
+- Chat on every expense (clear up questions in real-time)
+- Accounting sync (QuickBooks, Xero, Sage Intacct, NetSuite, Workday, Gusto)
+
+### 3. Approval Workflow (from Expensify)
+- Configurable approval chains (amount thresholds, categories, departments)
+- Multi-level approval (employee → manager → finance → CFO)
+- Auto-approve below threshold
+- Rejection with reason and resubmission
+- Delegation (out-of-office approval routing)
+- Email/Slack notifications on submission and approval
+
+### 4. Reimbursement (from Expensify)
+- Reimbursement status tracking (pending, approved, scheduled, paid)
+- Batch reimbursement runs (weekly/monthly)
+- Payment method tracking (ACH, check, payroll, card)
+- Next-day reimbursement (ACH direct deposit)
+- Reimbursement reports (by employee, period, department)
+
+### 5. Spend Management (from Expensify)
+- Smart limits and approvals
+- Visibility across every card and expense
+- Budgets: set, track, manage budgets across teams and departments
+- Financial reporting: tailored reports to analyze spend, identify trends
+
+### 6. Travel Management (from Expensify)
+- Book flights, hotels, cars, rail right in the app
+- Every booking syncs with expenses
+- Travel reimbursement: automatically match receipts to travel expenses
+
+### 7. Corporate Card (from Expensify)
+- Bring your own cards (BYOC) — no card switch required
+- Unlimited virtual cards
+- Cash back on purchases
+- Smart limits and controls
+
+### 8. Categorization
+- Auto-categorize by vendor/merchant (name matching + MCC codes)
+- Custom categories with color and icon
+- Split expenses (one receipt → multiple categories)
+- Project/client tagging
+- Department/cost center tagging
+
+### 9. Reporting
+- Expense by category, project, employee, vendor, department
+- Monthly/quarterly/yearly summaries
+- Top vendors by spend
+- Export to CSV/Excel/PDF (with receipt images attached)
+
+### 10. Evidence
+- Every expense has: receipt image, OCR result, category, approval chain, reimbursement record
+- Exportable evidence pack (JSON/ZIP) for audit
+- Hash of every record for integrity verification
+
+## Technical Architecture Specifications
+
+### Technology Stack
+
+- **Base:** Build from scratch — React + TypeScript + DuckDB
+- **OCR:** tesseract.js (local, in-browser, no cloud)
+- **Database:** DuckDB (local, on Parquet files)
+- **Frontend:** React + Tailwind
+- **MCP Server:** Node.js or Python (FastMCP)
+- **Desktop Wrapper (Optional):** Tauri v2
+
+### Data Schema
+
+```sql
+CREATE TABLE expenses (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    amount DECIMAL(18,4) NOT NULL,
+    currency VARCHAR(3) DEFAULT 'USD',
+    exchange_rate DECIMAL(18,6) DEFAULT 1.0,
+    category_id TEXT,
+    vendor TEXT,
+    date DATE NOT NULL,
+    description TEXT,
+    receipt_path TEXT,
+    ocr_result JSON,
+    status TEXT DEFAULT 'draft',
+    project_id TEXT,
+    department TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE categories (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    color TEXT,
+    icon TEXT,
+    budget_limit DECIMAL(18,4),
+    parent_id TEXT
+);
+
+CREATE TABLE approvals (
+    id TEXT PRIMARY KEY,
+    expense_id TEXT,
+    approver_id TEXT NOT NULL,
+    level INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    comment TEXT
+);
+
+CREATE TABLE reimbursements (
+    id TEXT PRIMARY KEY,
+    expense_id TEXT,
+    amount DECIMAL(18,4) NOT NULL,
+    method TEXT,
+    scheduled_date DATE,
+    paid_date DATE,
+    status TEXT DEFAULT 'pending',
+    batch_id TEXT
+);
+
+CREATE TABLE budgets (
+    id TEXT PRIMARY KEY,
+    category_id TEXT,
+    project_id TEXT,
+    department TEXT,
+    period TEXT NOT NULL,
+    amount DECIMAL(18,4) NOT NULL,
+    spent DECIMAL(18,4) DEFAULT 0.0
+);
+
+CREATE TABLE mileage (
+    id TEXT PRIMARY KEY,
+    expense_id TEXT,
+    distance DECIMAL(10,2) NOT NULL,
+    rate DECIMAL(10,4) NOT NULL,
+    start_location TEXT,
+    end_location TEXT
+);
+```
+
+### Data Flow
+
+```
+[ Receipt Photo ]
+       │
+       │ 1. Local upload (no cloud)
+       ▼
+[ tesseract.js OCR (in-browser) ]
+       │
+       │ 2. Extract: vendor, amount, date, line items
+       ▼
+[ Categorization Engine ]
+       │
+       │ 3. Auto-categorize by vendor name
+       ▼
+[ Approval Router ]
+       │
+       │ 4. Route based on amount/category/department
+       ▼
+[ DuckDB on Parquet Storage ]
+       │
+       │ 5. Store expense + OCR result + approval chain
+       ▼
+[ MCP Server ]
+       │
+       │ 6. Expose as MCP tools for AI agents
+       ▼
+[ Evidence Export ]
+       │
+       │ 7. JSON/ZIP with receipt images + audit trail
+```
+
+## Security & Data Compliance
+
+- **Local-First:** Receipt images never leave the machine. OCR runs in-browser.
+- **Zero Telemetry:** No usage data collected or transmitted.
+- **No Cloud Dependency:** Works fully offline.
+- **Data Ownership:** Parquet files are the single source of truth.
+- **OCR Privacy:** Tesseract runs locally. No receipt images sent to cloud APIs.
+
+## MCP Tools
+
+- `expenses.capture` — capture expense from receipt/OCR or manual entry
+- `expenses.categorize` — auto-categorize expense by vendor
+- `expenses.approve` — route for approval
+- `expenses.reimburse` — schedule reimbursement
+- `expenses.report` — generate expense reports
+- `expenses.export` — export with receipts (CSV/Excel/PDF/ZIP)
+- `expenses.budget` — check budget vs. actual
+
+## Skills
+
+- `yoraito-expenses.md` — teaches AI agent the expense workflow: capture → categorize → approve → reimburse → report
+
+## Development Roadmap
+
+### Phase 1: Core
+- [ ] Data model + DuckDB schema
+- [ ] Expense capture (upload + manual entry + email ingestion)
+- [ ] OCR integration (tesseract.js local)
+- [ ] Duplicate detection
+
+### Phase 2: Workflow
+- [ ] GL coding (auto-suggest + manual + split coding)
+- [ ] Approval routing (configurable chains, multi-level)
+- [ ] Reimbursement tracking (status, batch runs, payment methods)
+- [ ] Budget tracking (real-time vs. actual)
+
+### Phase 3: Polish
+- [ ] Travel management (booking + expense sync)
+- [ ] Corporate card (BYOC, virtual cards)
+- [ ] Evidence export (JSON/ZIP with receipt images)
+- [ ] MCP server + skills
+
+### Phase 4: Launch
+- [ ] Web UI (React + Tailwind)
+- [ ] README + documentation
+- [ ] Demo video
+- [ ] Blog post
+- [ ] Publish to GitHub + npm
+
+## Success Metrics
+- 500 GitHub stars in first month
+- 50 active users
+- 5 blog posts / demo videos / community mentions
+
+## What We're NOT Building
+- No corporate card issuance (use existing cards)
+- No payment processing (use existing bank rails)
+- No ERP integration (that's yoraito-erp's job)
+- No AI that calculates numbers (AI proposes, code executes)
+- No real-time collaboration (single-user first, multi-tenant in v2)
+- No mobile app (responsive web first)
+- No e-signing (use existing e-sign tools)
+- No tax filing (use existing tax tools)
