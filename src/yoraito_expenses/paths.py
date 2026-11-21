@@ -1,0 +1,27 @@
+"""Where yoraito-expenses keeps its files.
+
+Everything lives under the shared Yoraito home (``YORAITO_HOME``, default ``~/.yoraito``), in a private
+``expenses`` folder.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from yoraito_core.paths import app_dir
+
+
+def data_root() -> Path:
+    """Private folder for this tool. ``YORAITO_EXPENSES_HOME`` wins (tests, Docker, portable runs)."""
+    env = os.environ.get("YORAITO_EXPENSES_HOME")
+    if env:
+        path = Path(env)
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+    return app_dir("expenses")
+
+
+def events_path() -> Path:
+    """The hash-chained event log: the source of truth for every expense."""
+    return data_root() / "events.jsonl"

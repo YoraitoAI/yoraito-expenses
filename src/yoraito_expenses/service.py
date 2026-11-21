@@ -1,0 +1,276 @@
+"""Expense lifecycle operations.
+
+State is never stored directly: it is :func:`replay` of the event log. Every
+operation checks the state machine and the control rules (:mod:`policy`)
+*before* appending its event, so a refused action leaves no trace but the
+exception.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import date, datetime, timezone
+from decimal import Decimal
+
+from . import policy as pol
+from . import states
+from .events import EventLog
+from .money import allocate, convert, parse_amount, round_money
+from .policy import BudgetStatus, Policy
+
+SYSTEM_ACTOR = "system:auto-approve"
+
+
+class NotFound(KeyError):
+    pass
+
+
+@dataclass(frozen=True)
+class Actor:
+    user_id: str
+    roles: frozenset[str] = field(default_factory=lambda: frozenset({pol.EMPLOYEE}))
+
+    @classmethod
+    def of(cls, user_id: str, *roles: str) -> "Actor":
+        return cls(user_id, frozenset(roles or (pol.EMPLOYEE,)))
+
+
+# ── projection ──────────────────────────────────────────────────────────────
+
+_DECIMAL_KEYS = {"amount", "base_amount", "fx_rate"}
+
+
+def _revive(payload: dict) -> dict:
+    """The log stores Decimals as text; turn the money fields back into Decimals."""
+    out = {}
+    for key, value in payload.items():
+        if key in _DECIMAL_KEYS and value is not None:
+            out[key] = Decimal(str(value))
+        elif key == "splits" and value:
+            out[key] = [{**s, "amount": Decimal(str(s["amount"]))} for s in value]
+        else:
+            out[key] = value
+    return out
+
+
+def replay(events: list[dict]) -> dict[str, dict]:
+    """Current state of every expense, derived only from the events."""
+    out: dict[str, dict] = {}
+    for ev in events:
+        etype, eid, p = ev["type"], ev["expense_id"], _revive(ev["payload"])
+        if etype == "expense.created":
+            out[eid] = {"id": eid, "owner": ev["actor"], "status": states.DRAFT, "approvals": [], "levels": [],
+                        "flags": [], "batch_id": None, "paid_date": None, "created_at": ev["ts"],
+                        "updated_at": ev["ts"], "events": 1, **p}
+            continue
+        exp = out.get(eid)
+        if exp is None:  # batch events and the like
+            continue
+        exp["updated_at"], exp["events"] = ev["ts"], exp["events"] + 1
+        if etype == "expense.updated":
+            exp.update(p)
+        elif etype == "expense.submitted":
+            exp.update(status=states.SUBMITTED, levels=p["levels"], flags=p["flags"], base_amount=p["base_amount"],
+                       approvals=[])
+        elif etype == "expense.approval":
+            exp["approvals"].append({"approver": ev["actor"], "ts": ev["ts"], **p})
+        elif etype == "expense.approved":
+            exp["status"] = states.APPROVED
+        elif etype == "expense.rejected":
+            exp.update(status=states.REJECTED, reject_reason=p["comment"], rejected_by=ev["actor"])
+        elif etype == "expense.recalled":
+            exp["status"] = states.DRAFT
+        elif etype == "expense.resubmitted":
+            exp.update(status=states.DRAFT, approvals=[], levels=[])
+        elif etype == "expense.scheduled":
+            exp.update(status=states.SCHEDULED, batch_id=p["batch_id"], scheduled_date=p["scheduled_date"],
+                       method=p["method"], scheduled_by=ev["actor"])
+        elif etype == "expense.unscheduled":
+            exp.update(status=states.APPROVED, batch_id=None)
+        elif etype == "expense.paid":
+            exp.update(status=states.PAID, paid_date=p["paid_date"], payment_reference=p.get("reference"),
+                       paid_by=ev["actor"])
+        elif etype == "expense.voided":
+            exp["status"] = states.VOID
+    return out
+
+
+# ── service ─────────────────────────────────────────────────────────────────
+
+class ExpenseService:
+    def __init__(self, log: EventLog, policy: Policy | None = None, base_currency: str = "USD",
+                 budget_lookup: Callable[[dict], BudgetStatus | None] | None = None) -> None:
+        self.log = log
+        self.policy = policy or Policy()
+        self.base_currency = base_currency.upper()
+        self.budget_lookup = budget_lookup or (lambda expense: None)
+
+    # reading
+    def all(self) -> dict[str, dict]:
+        return replay(self.log.read())
+
+    def get(self, expense_id: str) -> dict:
+        exp = replay(self.log.read(expense_id)).get(expense_id)
+        if exp is None:
+            raise NotFound(f"no expense {expense_id}")
+        return exp
+
+    # capture
+    def create(self, actor: Actor, amount, currency: str, vendor: str, on: date, *, category_id: str | None = None,
+               description: str = "", receipt_sha256: str | None = None, ocr_result: dict | None = None,
+               department: str | None = None, project_id: str | None = None, fx_rate=None,
+               splits: list[dict] | None = None, now: datetime | None = None) -> dict:
+        """Create a draft. In another currency than the company's, the exchange rate is required and is kept
+        with the expense, so later rate changes never alter it."""
+        currency = currency.upper()
+        fields = self._money_fields(amount, currency, fx_rate)
+        fields["splits"] = self._splits(splits, fields["amount"], currency)
+        expense_id = str(uuid.uuid4())
+        self.log.append("expense.created", expense_id, actor.user_id, {
+            "currency": currency, "vendor": vendor.strip(), "date": on, "category_id": category_id,
+            "description": description, "receipt_sha256": receipt_sha256, "ocr_result": ocr_result,
+            "department": department, "project_id": project_id, **fields}, now)
+        return self.get(expense_id)
+
+    def update(self, actor: Actor, expense_id: str, now: datetime | None = None, **changes) -> dict:
+        exp = self.get(expense_id)
+        pol.check_can_submit(actor.user_id, exp["owner"])
+        states.check_transition(exp["status"], "submit")  # only drafts are editable
+        allowed = {"vendor", "date", "category_id", "description", "receipt_sha256", "ocr_result", "department",
+                   "project_id"}
+        payload = {k: v for k, v in changes.items() if k in allowed}
+        unknown = set(changes) - allowed - {"amount", "currency", "fx_rate", "splits"}
+        if unknown:
+            raise ValueError(f"cannot change: {', '.join(sorted(unknown))}")
+        if {"amount", "currency", "fx_rate", "splits"} & set(changes):
+            currency = (changes.get("currency") or exp["currency"]).upper()
+            money = self._money_fields(changes.get("amount", exp["amount"]), currency,
+                                       changes.get("fx_rate", exp.get("fx_rate")))
+            money["splits"] = self._splits(changes.get("splits", exp.get("splits")), money["amount"], currency)
+            payload.update(currency=currency, **money)
+        self.log.append("expense.updated", expense_id, actor.user_id, payload, now)
+        return self.get(expense_id)
+
+    # approval workflow
+    def submit(self, actor: Actor, expense_id: str, now: datetime | None = None) -> dict:
+        exp = self.get(expense_id)
+        pol.check_can_submit(actor.user_id, exp["owner"])
+        states.check_transition(exp["status"], "submit")
+        budget = self.budget_lookup(exp)
+        levels = pol.required_levels(exp["base_amount"], self.policy, budget)
+        flags = pol.policy_flags(exp["base_amount"], exp.get("category_id"), bool(exp.get("receipt_sha256")),
+                                 self.policy, budget)
+        self.log.append("expense.submitted", expense_id, actor.user_id,
+                        {"levels": levels, "flags": flags, "base_amount": exp["base_amount"]}, now)
+        if not levels:
+            self.log.append("expense.approved", expense_id, SYSTEM_ACTOR, {"auto": True}, now)
+        return self.get(expense_id)
+
+    def approve(self, actor: Actor, expense_id: str, comment: str = "", now: datetime | None = None) -> dict:
+        exp = self.get(expense_id)
+        states.check_transition(exp["status"], "approve")
+        step = len(exp["approvals"])
+        role = exp["levels"][step]
+        pol.check_can_approve(actor.user_id, exp["owner"], [a["approver"] for a in exp["approvals"]], set(actor.roles),
+                              role, self.policy)
+        self.log.append("expense.approval", expense_id, actor.user_id,
+                        {"level": step + 1, "role": role, "comment": comment}, now)
+        if step + 1 == len(exp["levels"]):
+            self.log.append("expense.approved", expense_id, actor.user_id, {"auto": False}, now)
+        return self.get(expense_id)
+
+    def reject(self, actor: Actor, expense_id: str, comment: str, now: datetime | None = None) -> dict:
+        if not comment.strip():
+            raise ValueError("a rejection needs a reason")
+        exp = self.get(expense_id)
+        states.check_transition(exp["status"], "reject")
+        step = len(exp["approvals"])
+        pol.check_can_approve(actor.user_id, exp["owner"], [a["approver"] for a in exp["approvals"]], set(actor.roles),
+                              exp["levels"][step], self.policy)
+        self.log.append("expense.rejected", expense_id, actor.user_id, {"comment": comment}, now)
+        return self.get(expense_id)
+
+    def recall(self, actor: Actor, expense_id: str, now: datetime | None = None) -> dict:
+        exp = self.get(expense_id)
+        pol.check_can_submit(actor.user_id, exp["owner"])
+        states.check_transition(exp["status"], "recall")
+        self.log.append("expense.recalled", expense_id, actor.user_id, {}, now)
+        return self.get(expense_id)
+
+    def resubmit(self, actor: Actor, expense_id: str, now: datetime | None = None) -> dict:
+        """Take a rejected expense back to draft so it can be corrected and submitted again."""
+        exp = self.get(expense_id)
+        pol.check_can_submit(actor.user_id, exp["owner"])
+        states.check_transition(exp["status"], "resubmit")
+        self.log.append("expense.resubmitted", expense_id, actor.user_id, {}, now)
+        return self.get(expense_id)
+
+    # reimbursement
+    def schedule(self, actor: Actor, expense_ids: list[str], method: str, scheduled_date: date,
+                 now: datetime | None = None) -> dict:
+        """Put approved expenses into one reimbursement batch. All or nothing."""
+        if not expense_ids:
+            raise ValueError("no expenses to schedule")
+        exps = [self.get(i) for i in expense_ids]
+        for exp in exps:
+            states.check_transition(exp["status"], "schedule")
+            pol.check_can_pay(actor.user_id, exp["owner"], [a["approver"] for a in exp["approvals"]],
+                              set(actor.roles), self.policy)
+        batch_id = f"batch-{uuid.uuid4().hex[:12]}"
+        total = round_money(sum((e["base_amount"] for e in exps), Decimal(0)), self.base_currency)
+        self.log.append("batch.created", batch_id, actor.user_id,
+                        {"expense_ids": expense_ids, "method": method, "scheduled_date": scheduled_date,
+                         "total": total, "currency": self.base_currency}, now)
+        for exp in exps:
+            self.log.append("expense.scheduled", exp["id"], actor.user_id,
+                            {"batch_id": batch_id, "method": method, "scheduled_date": scheduled_date}, now)
+        return {"batch_id": batch_id, "total": total, "currency": self.base_currency, "expense_ids": expense_ids}
+
+    def pay(self, actor: Actor, expense_id: str, paid_date: date, reference: str = "",
+            now: datetime | None = None) -> dict:
+        exp = self.get(expense_id)
+        states.check_transition(exp["status"], "pay")
+        pol.check_can_pay(actor.user_id, exp["owner"], [a["approver"] for a in exp["approvals"]], set(actor.roles),
+                          self.policy)
+        self.log.append("expense.paid", expense_id, actor.user_id, {"paid_date": paid_date, "reference": reference},
+                        now)
+        return self.get(expense_id)
+
+    def void(self, actor: Actor, expense_id: str, now: datetime | None = None) -> dict:
+        exp = self.get(expense_id)
+        pol.check_can_submit(actor.user_id, exp["owner"])
+        states.check_transition(exp["status"], "void")
+        self.log.append("expense.voided", expense_id, actor.user_id, {}, now)
+        return self.get(expense_id)
+
+    # helpers
+    def _money_fields(self, amount, currency: str, fx_rate) -> dict:
+        value = round_money(parse_amount(amount), currency)
+        if value <= 0:
+            raise ValueError("amount must be positive")
+        if currency == self.base_currency:
+            rate = Decimal(1)
+        else:
+            if fx_rate is None:
+                raise ValueError(f"an exchange rate to {self.base_currency} is required for {currency}")
+            rate = Decimal(str(fx_rate))
+        return {"amount": value, "fx_rate": rate, "base_currency": self.base_currency,
+                "base_amount": convert(value, rate, self.base_currency)}
+
+    @staticmethod
+    def _splits(splits: list[dict] | None, amount: Decimal, currency: str) -> list[dict]:
+        """Split lines carry either exact ``amount`` values that must add up to the receipt, or ``weight`` values
+        that are allocated so they do."""
+        if not splits:
+            return []
+        if all("weight" in s for s in splits):
+            parts = allocate(amount, [Decimal(str(s["weight"])) for s in splits], currency)
+            return [{"category_id": s.get("category_id"), "project_id": s.get("project_id"), "amount": a}
+                    for s, a in zip(splits, parts)]
+        lines = [{"category_id": s.get("category_id"), "project_id": s.get("project_id"),
+                  "amount": round_money(parse_amount(s["amount"]), currency)} for s in splits]
+        if sum((x["amount"] for x in lines), Decimal(0)) != amount:
+            raise ValueError("split lines must add up to the expense amount")
+        return lines
