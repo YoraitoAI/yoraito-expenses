@@ -1,0 +1,131 @@
+"""FastAPI daemon for yoraito-expenses, guarded like every Yoraito local API.
+
+Who is acting comes from the ``X-Yoraito-User`` and ``X-Yoraito-Roles`` headers.
+That is enough while the daemon is single-machine and every call already needs
+the per-install key; real per-user sign-in is a later, separate decision.
+"""
+
+from __future__ import annotations
+
+import os
+from datetime import date
+
+from fastapi import Body, FastAPI, Header, HTTPException
+from fastapi.responses import JSONResponse
+from yoraito_core import installkey
+from yoraito_core.localapi import LocalGuard
+from yoraito_core.mcp.values import jsonable
+from yoraito_core.secretstore import KeyringSecretStore
+from yoraito_core.storage import SnapshotStore
+
+from . import __version__, snapshots
+from .events import EventLog
+from .paths import events_path, snapshot_root
+from .policy import PolicyError, ROLES
+from .service import Actor, ExpenseService, NotFound
+from .states import TransitionError
+
+APP_NAME = "expenses"
+TENANT = os.environ.get("YORAITO_EXPENSES_TENANT", "default")
+
+
+def _actor(user: str | None, roles: str | None) -> Actor:
+    if not user:
+        raise HTTPException(401, "X-Yoraito-User header is required")
+    names = {r.strip() for r in (roles or "employee").split(",") if r.strip()}
+    unknown = names - set(ROLES)
+    if unknown:
+        raise HTTPException(400, f"unknown role(s): {', '.join(sorted(unknown))}")
+    return Actor(user, frozenset(names))
+
+
+def create_app(service: ExpenseService | None = None, *, port: int | None = None, guard: bool = True) -> FastAPI:
+    svc = service or ExpenseService(EventLog(events_path()), base_currency=os.environ.get("YORAITO_BASE_CURRENCY", "USD"))
+    app = FastAPI(title="yoraito-expenses", version=__version__)
+
+    @app.exception_handler(PolicyError)
+    @app.exception_handler(TransitionError)
+    async def _refused(request, exc):
+        return JSONResponse({"error": str(exc)}, status_code=409)
+
+    @app.exception_handler(NotFound)
+    async def _missing(request, exc):
+        return JSONResponse({"error": str(exc.args[0])}, status_code=404)
+
+    @app.exception_handler(ValueError)
+    async def _invalid(request, exc):
+        return JSONResponse({"error": str(exc)}, status_code=422)
+
+    @app.get("/api/health")
+    def health():
+        return {"status": "ok", "version": __version__}
+
+    @app.get("/api/expenses")
+    def list_expenses(status: str | None = None):
+        rows = [e for e in svc.all().values() if status in (None, e["status"])]
+        return jsonable(sorted(rows, key=lambda e: e["created_at"]))
+
+    @app.get("/api/expenses/{expense_id}")
+    def get_expense(expense_id: str):
+        return jsonable(svc.get(expense_id))
+
+    @app.post("/api/expenses")
+    def create_expense(body: dict = Body(...), x_yoraito_user: str | None = Header(None),
+                       x_yoraito_roles: str | None = Header(None)):
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
+        try:
+            exp = svc.create(actor, body["amount"], body["currency"], body["vendor"], date.fromisoformat(body["date"]),
+                             category_id=body.get("category_id"), description=body.get("description", ""),
+                             department=body.get("department"), project_id=body.get("project_id"),
+                             fx_rate=body.get("fx_rate"), splits=body.get("splits"))
+        except KeyError as exc:
+            raise HTTPException(422, f"missing field: {exc.args[0]}") from None
+        return jsonable(exp)
+
+    @app.post("/api/expenses/{expense_id}/{action}")
+    def act(expense_id: str, action: str, body: dict = Body(default={}), x_yoraito_user: str | None = Header(None),
+            x_yoraito_roles: str | None = Header(None)):
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
+        if action in ("submit", "recall", "resubmit", "void"):
+            return jsonable(getattr(svc, action)(actor, expense_id))
+        if action == "approve":
+            return jsonable(svc.approve(actor, expense_id, body.get("comment", "")))
+        if action == "reject":
+            return jsonable(svc.reject(actor, expense_id, body.get("comment", "")))
+        if action == "pay":
+            return jsonable(svc.pay(actor, expense_id, date.fromisoformat(body["paid_date"]), body.get("reference", "")))
+        raise HTTPException(404, f"unknown action {action!r}")
+
+    @app.post("/api/batches")
+    def schedule(body: dict = Body(...), x_yoraito_user: str | None = Header(None),
+                 x_yoraito_roles: str | None = Header(None)):
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
+        return jsonable(svc.schedule(actor, body["expense_ids"], body["method"], date.fromisoformat(body["scheduled_date"])))
+
+    @app.get("/api/audit/verify")
+    def verify():
+        ok, line = svc.log.verify()
+        return {"intact": ok, "first_break_line": line, "events": len(svc.log.read())}
+
+    @app.post("/api/snapshots/sync")
+    def sync():
+        store = SnapshotStore(snapshot_root())
+        return {ds: {"snapshot_id": sid, "created": created}
+                for ds, (sid, created) in snapshots.sync(store, TENANT, svc.log.read()).items()}
+
+    if not guard:
+        return app
+    if port is None:
+        raise ValueError("port is required when the loopback guard is on")
+    key = os.environ.get("YORAITO_EXPENSES_KEY")  # containers have no OS keychain
+
+    def install_key() -> str:
+        return key or installkey.load_or_create(KeyringSecretStore(), APP_NAME)
+
+    return LocalGuard(app, port=port, install_key=install_key, open_paths=("/api/health",), open_prefixes=())  # type: ignore[return-value]
+
+
+def run(host: str = "127.0.0.1", port: int = 8787) -> None:
+    import uvicorn
+
+    uvicorn.run(create_app(port=port), host=host, port=port)

@@ -1,0 +1,25 @@
+# Build with the sibling yoraito-core checkout as a named context (see docker-compose.yml):
+#   docker build --build-context core=../yoraito-core -t yoraito-expenses .
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    YORAITO_HOME=/data \
+    YORAITO_EXPENSES_HOME=/data/expenses
+
+RUN useradd --create-home --uid 10001 app && mkdir -p /data && chown app /data
+
+WORKDIR /app
+COPY --from=core . /core
+RUN pip install --no-cache-dir /core
+
+COPY pyproject.toml README.md ./
+COPY src ./src
+RUN pip install --no-cache-dir .
+
+USER app
+VOLUME /data
+EXPOSE 8787
+HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8787/api/health', timeout=4)" || exit 1
+# 0.0.0.0 is the container's own interface; compose publishes it on the host's loopback only.
+CMD ["yoraito-expenses", "serve", "--host", "0.0.0.0", "--port", "8787"]
