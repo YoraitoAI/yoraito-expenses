@@ -7,7 +7,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     YORAITO_HOME=/data \
     YORAITO_EXPENSES_HOME=/data/expenses
 
-RUN useradd --create-home --uid 10001 app && mkdir -p /data && chown app /data
+# tesseract is the baseline OCR engine used by the receipt pipeline
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    tesseract-ocr libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 10001 app \
+    && mkdir -p /data && chown app /data
 
 WORKDIR /app
 COPY --from=core . /core
@@ -15,7 +20,7 @@ RUN pip install --no-cache-dir /core
 
 COPY pyproject.toml README.md ./
 COPY src ./src
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir ".[ocr]"
 
 USER app
 VOLUME /data

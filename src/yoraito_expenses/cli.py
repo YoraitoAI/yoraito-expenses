@@ -21,6 +21,11 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("verify", help="Check the audit trail's hash chain")
 
+    scan = sub.add_parser("ocr", help="Read a receipt with the local OCR ensemble (suggestions only)")
+    scan.add_argument("file")
+    scan.add_argument("--engines", help="comma-separated, default: every installed offline engine")
+    scan.add_argument("--variant", default="raw", choices=["raw", "clean"])
+
     args = parser.parse_args(argv)
     if args.command == "serve":
         from .daemon import run
@@ -32,5 +37,11 @@ def main(argv: list[str] | None = None) -> int:
         ok, line = log.verify()
         print(json.dumps({"intact": ok, "first_break_line": line, "events": len(log.read())}))
         return 0 if ok else 1
+    if args.command == "ocr":
+        from .ocr import scan as run_scan
+
+        names = args.engines.split(",") if args.engines else None
+        print(json.dumps(run_scan(args.file, names, args.variant), indent=2))
+        return 0
     parser.print_help()
     return 0
