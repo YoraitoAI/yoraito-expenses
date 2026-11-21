@@ -15,7 +15,7 @@ yoraito-expenses is an open-source, local-first expense management tool with rec
 
 ## Primary Value Proposition
 
-- **Local Receipt OCR:** tesseract.js runs in the browser. Receipt images never leave the machine.
+- **Local Receipt OCR:** an ensemble of local OCR engines (Tesseract plus others) runs in the local daemon. Receipt images never leave the machine.
 - **No Per-User Fees:** Free and open source. Expensify charges $5/user/month.
 - **Approval Workflows:** Configurable multi-level approval chains with audit trails.
 - **Reimbursement Tracking:** Full lifecycle from expense capture to reimbursement payment.
@@ -58,17 +58,17 @@ The AI agent works with **whatever model the user has configured**:
               │ Local upload (no cloud)
               ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│               LOCAL RUNTIME (Browser + Optional Daemon)                     │
+│               LOCAL RUNTIME (Python daemon on 127.0.0.1)                    │
 │                                                                             │
 │ ┌───────────────────┐    ┌────────────────────┐    ┌─────────────────────┐ │
-│ │ tesseract.js OCR  │    │ Categorization     │    │ Approval Engine     │ │
-│ │ (in-browser)      │    │ (vendor matching)  │    │ (configurable)      │ │
+│ │ OCR ensemble      │    │ Categorization     │    │ Approval Engine     │ │
+│ │ (local engines)   │    │ (vendor matching)  │    │ (configurable)      │ │
 │ └───────────────────┘    └────────────────────┘    └─────────────────────┘ │
 └──────────────────────────────────────┬──────────────────────────────────────┘
                                         │
                                         ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│                         LOCAL STORAGE (DuckDB on Parquet)                   │
+│        LOCAL STORAGE (hash-chained event log + Parquet snapshots)           │
 │ path: ~/.yoraito-expenses/data/                                             │
 └──────────────────────────────────────┬──────────────────────────────────────┘
                                         │
@@ -92,7 +92,7 @@ The AI agent works with **whatever model the user has configured**:
 1. Employee takes a photo of a receipt on their phone
 2. Opens yoraito-expenses web UI
 3. Uploads receipt image
-4. OCR (tesseract.js) extracts: vendor, amount, date, line items
+4. OCR (local ensemble) extracts: vendor, amount, date, line items
 5. Employee reviews and corrects OCR results
 6. Selects category (auto-suggested based on vendor)
 7. Adds project/department tags
@@ -211,14 +211,17 @@ Build from scratch. Ledgerly is a personal budget tracker with no OCR or approva
 
 ### Technology Stack
 
-- **Base:** Build from scratch — React + TypeScript + DuckDB
-- **OCR:** tesseract.js (local, in-browser, no cloud)
-- **Database:** DuckDB (local, on Parquet files)
+- **Base:** Python 3.11+ daemon (FastAPI), built on `yoraito-core` and laid out like `yoraito-dd`
+- **OCR:** local ensemble in the daemon (Tesseract, plus RapidOCR and one more engine, chosen by benchmark); suggestions only, a person confirms every field
+- **Storage:** append-only, hash-chained event log is the source of truth; current state is projected to Parquet snapshots (`yoraito_core.storage.SnapshotStore`) and queried with DuckDB
+- **Money:** `Decimal` end to end, banker's rounding to the currency's minor unit; the exchange rate is kept with each expense
 - **Frontend:** React + Tailwind
-- **MCP Server:** Node.js or Python (FastMCP)
+- **MCP Server:** Python, on `yoraito_core.mcp` (shared AI boundary and audited tools)
 - **Desktop Wrapper (Optional):** Tauri v2
 
 ### Data Schema
+
+> Design sketch. The implemented datasets (`yoraito_expenses.schemas`) follow `yoraito_core` conventions: `tenant_id`, `source_ref` on every row, `budgets.spent` removed (always computed), and the exchange rate stored per expense.
 
 ```sql
 CREATE TABLE expenses (
@@ -297,7 +300,7 @@ CREATE TABLE mileage (
        │
        │ 1. Local upload (no cloud)
        ▼
-[ tesseract.js OCR (in-browser) ]
+[ OCR ensemble (local engines) ]
        │
        │ 2. Extract: vendor, amount, date, line items
        ▼
@@ -309,7 +312,7 @@ CREATE TABLE mileage (
        │
        │ 4. Route based on amount/category/department
        ▼
-[ DuckDB on Parquet Storage ]
+[ Event log + Parquet snapshots ]
        │
        │ 5. Store expense + OCR result + approval chain
        ▼
@@ -324,7 +327,7 @@ CREATE TABLE mileage (
 
 ## Security & Data Compliance
 
-- **Local-First:** Receipt images never leave the machine. OCR runs in-browser.
+- **Local-First:** Receipt images never leave the machine. OCR runs locally in the daemon.
 - **Zero Telemetry:** No usage data collected or transmitted.
 - **No Cloud Dependency:** Works fully offline.
 - **Data Ownership:** Parquet files are the single source of truth.
@@ -347,9 +350,9 @@ CREATE TABLE mileage (
 ## Development Roadmap
 
 ### Phase 1: Core
-- [ ] Data model + DuckDB schema
+- [x] Data model + Parquet datasets, event log, state machine, approval policy (segregation of duties)
 - [ ] Expense capture (upload + manual entry + email ingestion)
-- [ ] OCR integration (tesseract.js local)
+- [ ] OCR eval harness, then local OCR ensemble (Tesseract + RapidOCR + one more)
 - [ ] Duplicate detection
 
 ### Phase 2: Workflow
