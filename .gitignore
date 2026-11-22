@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+build/
+dist/
+*.egg-info/
+
+.env
+.env.*
+!.env.example
+
+packaging/vendor/
+.DS_Store
+.claude/worktrees/
+eval_data/
