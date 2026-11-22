@@ -1,4 +1,3 @@
-from conftest import ALICE
 from fastapi.testclient import TestClient
 
 from yoraito_expenses.cli import main
