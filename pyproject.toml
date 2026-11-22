@@ -1,0 +1,27 @@
+[project]
+name = "yoraito-expenses"
+version = "0.1.0.dev0"
+description = "Local-first expense management: receipt OCR, approval workflows and reimbursement tracking."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = [
+    "yoraito-core",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27"]
+
+# Same layout as yoraito-dd: yoraito-core is a sibling checkout.
+[tool.uv.sources]
+yoraito-core = { path = "../yoraito-core", editable = true }
+
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/yoraito_expenses"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
