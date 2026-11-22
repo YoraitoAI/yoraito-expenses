@@ -1,3 +1,5 @@
+import pytest
+
 from yoraito_expenses.events import EventLog
 from yoraito_expenses.policy import Policy
 from yoraito_expenses.service import Actor, ExpenseService
