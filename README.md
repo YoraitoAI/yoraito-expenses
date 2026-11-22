@@ -406,3 +406,7 @@ Docker (loopback only, key from the environment):
 ```bash
 YORAITO_EXPENSES_KEY=$(python -c "import secrets;print(secrets.token_urlsafe(32))") docker compose up --build
 ```
+
+## Yoraito Core
+
+Pin `7f1ef75`. Move path handling to `yoraito_core.paths`, storage to `yoraito_core.storage`, and file reading to `yoraito_core.files`. Keep OCR, the approval UI and the expense rules. See `yoraito-core/docs/ADOPTION.md` and `docs/GENERICITY.md`.
