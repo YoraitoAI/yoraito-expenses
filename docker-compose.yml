@@ -1,0 +1,18 @@
+services:
+  expenses:
+    build:
+      context: .
+      additional_contexts:
+        core: ../yoraito-core
+    image: yoraito-expenses:dev
+    environment:
+      # Containers have no OS keychain, so the per-install key comes from the environment.
+      YORAITO_EXPENSES_KEY: ${YORAITO_EXPENSES_KEY:?set YORAITO_EXPENSES_KEY (any long random string)}
+      YORAITO_BASE_CURRENCY: ${YORAITO_BASE_CURRENCY:-USD}
+    ports:
+      - "127.0.0.1:8787:8787"  # loopback only: receipts and ledgers never leave the machine
+    volumes:
+      - expenses-data:/data
+
+volumes:
+  expenses-data:

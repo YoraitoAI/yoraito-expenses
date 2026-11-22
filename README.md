@@ -388,3 +388,21 @@ CREATE TABLE mileage (
 - No mobile app (responsive web first)
 - No e-signing (use existing e-sign tools)
 - No tax filing (use existing tax tools)
+
+## Development
+
+`yoraito-core` must be checked out next to this repo (`../yoraito-core`).
+
+```bash
+python -m venv .venv && .venv/Scripts/activate      # or source .venv/bin/activate
+pip install -e ../yoraito-core[mcp] -e .[dev]
+pytest
+yoraito-expenses serve          # daemon on 127.0.0.1:8787; the per-install key lives in the OS keychain
+yoraito-expenses verify         # check the audit trail's hash chain
+```
+
+Docker (loopback only, key from the environment):
+
+```bash
+YORAITO_EXPENSES_KEY=$(python -c "import secrets;print(secrets.token_urlsafe(32))") docker compose up --build
+```
