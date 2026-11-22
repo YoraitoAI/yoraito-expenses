@@ -1,7 +1,7 @@
 """Where yoraito-expenses keeps its files.
 
 Everything lives under the shared Yoraito home (``YORAITO_HOME``, default ``~/.yoraito``), in a private
-``expenses`` folder.
+``expenses`` folder; datasets go to the shared snapshot storage so other Yoraito tools can read them.
 """
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from yoraito_core.paths import app_dir
+from yoraito_core.paths import app_dir, storage_root
 
 
 def data_root() -> Path:
@@ -25,3 +25,13 @@ def data_root() -> Path:
 def events_path() -> Path:
     """The hash-chained event log: the source of truth for every expense."""
     return data_root() / "events.jsonl"
+
+
+def snapshot_root() -> Path:
+    """Parquet snapshot storage. Shared with other Yoraito tools unless ``YORAITO_EXPENSES_HOME`` is set."""
+    env = os.environ.get("YORAITO_EXPENSES_HOME")
+    if env:
+        path = Path(env) / "storage"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+    return storage_root()
