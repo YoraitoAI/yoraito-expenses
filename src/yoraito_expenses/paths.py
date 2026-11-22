@@ -35,3 +35,10 @@ def snapshot_root() -> Path:
         path.mkdir(parents=True, exist_ok=True)
         return path
     return storage_root()
+
+
+def receipts_dir() -> Path:
+    """Original receipt files, stored by content hash and never edited."""
+    path = data_root() / "receipts"
+    path.mkdir(parents=True, exist_ok=True)
+    return path

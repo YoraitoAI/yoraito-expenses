@@ -16,6 +16,7 @@ from decimal import Decimal
 
 from . import policy as pol
 from . import states
+from .duplicates import find_duplicates
 from .events import EventLog
 from .money import allocate, convert, parse_amount, round_money
 from .policy import BudgetStatus, Policy
@@ -73,7 +74,7 @@ def replay(events: list[dict]) -> dict[str, dict]:
             exp.update(p)
         elif etype == "expense.submitted":
             exp.update(status=states.SUBMITTED, levels=p["levels"], flags=p["flags"], base_amount=p["base_amount"],
-                       approvals=[])
+                       approvals=[], duplicates=p.get("duplicates", []))
         elif etype == "expense.approval":
             exp["approvals"].append({"approver": ev["actor"], "ts": ev["ts"], **p})
         elif etype == "expense.approved":
@@ -162,8 +163,11 @@ class ExpenseService:
         levels = pol.required_levels(exp["base_amount"], self.policy, budget)
         flags = pol.policy_flags(exp["base_amount"], exp.get("category_id"), bool(exp.get("receipt_sha256")),
                                  self.policy, budget)
+        duplicates = find_duplicates(exp, list(self.all().values()), exclude_id=expense_id)
+        flags += [f"possible duplicate of {m.expense_id[:8]}: {m.reason}" for m in duplicates]
         self.log.append("expense.submitted", expense_id, actor.user_id,
-                        {"levels": levels, "flags": flags, "base_amount": exp["base_amount"]}, now)
+                        {"levels": levels, "flags": flags, "base_amount": exp["base_amount"],
+                         "duplicates": [m.to_dict() for m in duplicates]}, now)
         if not levels:
             self.log.append("expense.approved", expense_id, SYSTEM_ACTOR, {"auto": True}, now)
         return self.get(expense_id)
