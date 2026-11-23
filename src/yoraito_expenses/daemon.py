@@ -11,14 +11,14 @@ import os
 from datetime import date
 
 from fastapi import Body, FastAPI, File, Header, HTTPException, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from yoraito_core import installkey
 from yoraito_core.localapi import LocalGuard
 from yoraito_core.mcp.values import jsonable
 from yoraito_core.secretstore import KeyringSecretStore
 from yoraito_core.storage import SnapshotStore
 
-from . import __version__, receipts, reports, snapshots, webauth
+from . import __version__, export, receipts, reports, snapshots, webauth
 from .capture import ScanService, review
 from .duplicates import find_duplicates
 from .events import EventLog
@@ -123,6 +123,21 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         return jsonable(reports.summarize(
             list(svc.all().values()), group_by, statuses=wanted,
             start=date.fromisoformat(start) if start else None, end=date.fromisoformat(end) if end else None))
+
+    @app.get("/api/exports/expenses.csv")
+    def export_expenses(status: str | None = None, start: str | None = None, end: str | None = None):
+        """Every expense (or those in the given comma-separated statuses and date range) as a spreadsheet-safe CSV."""
+        try:
+            lo = date.fromisoformat(start) if start else None
+            hi = date.fromisoformat(end) if end else None
+        except ValueError:
+            raise HTTPException(422, "start and end must be dates like 2026-11-30") from None
+        wanted = tuple(s.strip() for s in status.split(",") if s.strip()) if status else None
+        names = {c["category_id"]: c.get("name") or c["category_id"] for c in svc.categories().values()}
+        # a byte-order mark so Excel opens the file as UTF-8 and keeps accents in vendor names
+        body = "﻿" + export.expenses_csv(list(svc.all().values()), names, statuses=wanted, start=lo, end=hi)
+        return Response(body.encode("utf-8"), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="expenses.csv"'})
 
     @app.get("/api/proposals")
     def list_proposals(status: str | None = None):

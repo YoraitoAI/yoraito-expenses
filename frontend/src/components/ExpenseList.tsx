@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { exportUrl } from "../exports";
 import { formatDate, formatMoney } from "../format";
 import type { Identity } from "../identity";
 import { type Expense, STATUSES } from "../types";
-import { card, inputAuto, notice, th } from "../ui/styles";
+import { btn, card, inputAuto, notice, th } from "../ui/styles";
 import { FlagCount, StatusBadge } from "./StatusBadge";
 import { SummaryStrip } from "./SummaryStrip";
 
@@ -28,12 +29,17 @@ export function ExpenseList({ identity }: { identity: Identity }) {
     <section>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">Expenses</h1>
-        <select className={inputAuto} value={status} onChange={(e) => setStatus(e.target.value)} aria-label="filter by status">
-          <option value="">All statuses</option>
-          {STATUSES.map((s) => (
-            <option key={s}>{s}</option>
-          ))}
-        </select>
+        <div className="flex flex-wrap items-center gap-2">
+          <select className={inputAuto} value={status} onChange={(e) => setStatus(e.target.value)} aria-label="filter by status">
+            <option value="">All statuses</option>
+            {STATUSES.map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+          <a className={btn} href={exportUrl(status)} download="expenses.csv">
+            Export CSV
+          </a>
+        </div>
       </div>
       <SummaryStrip identity={identity} />
       {error && <p className={notice.error}>{error}</p>}
