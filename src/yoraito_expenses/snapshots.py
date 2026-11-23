@@ -16,6 +16,7 @@ from yoraito_core.storage import SnapshotStore
 
 from . import schemas
 from .budgets import replay_budgets
+from .categories import replay_categories
 from .service import replay
 
 
@@ -32,7 +33,13 @@ def _date(value) -> date | None:
 def project(events: list[dict], tenant_id: str) -> dict[str, list[dict]]:
     """Rows for each dataset, derived from the events."""
     rows: dict[str, list[dict]] = {name: [] for name in ("expenses", "expense_splits", "expense_approvals",
-                                                          "expense_reimbursements", "expense_budgets")}
+                                                          "expense_reimbursements", "expense_budgets",
+                                                          "expense_categories")}
+    for c in replay_categories(events)[0].values():
+        rows["expense_categories"].append({
+            "tenant_id": tenant_id, "category_id": c["category_id"], "name": c["name"], "parent_id": c["parent_id"],
+            "gl_account_code": c["gl_account_code"], "color": c["color"], "icon": c["icon"],
+            "limit_amount": c["limit_amount"], "source_ref": f"event-log:{c['category_id']}#{c['seq']}"})
     for b in replay_budgets(events).values():
         rows["expense_budgets"].append({
             "tenant_id": tenant_id, "budget_id": b["budget_id"], "category_id": b["category_id"],
