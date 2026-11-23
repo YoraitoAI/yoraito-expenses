@@ -1,3 +1,79 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/*
+  Design tokens: "the ledger, with a highlighter".
+  Neutral paper and ink carry the page, one accent marks what can be acted on, and a highlighter tint marks what a
+  machine suggested and a person has not yet confirmed. State colours (ok, warn, bad) are separate from the accent.
+  Light and dark are two definitions of the same tokens; a test checks their contrast (tokens.test.ts).
+*/
+:root {
+  --ground: #f2f3f0;
+  --surface: #ffffff;
+  --ink: #13171d;
+  --muted: #566170;
+  --rule: #dfe2dd;
+  --faint: #eceee9;
+  --action: #2434a8;
+  --action-soft: #e5e8fa;
+  --action-ink: #ffffff;
+  --mark: #fff0a6;
+  --mark-ink: #5e4b00;
+  --ok: #0b6f45;
+  --ok-soft: #dcf1e6;
+  --warn: #8f5208;
+  --warn-soft: #fdecd0;
+  --bad: #b02a24;
+  --bad-soft: #fbe0de;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #0f1319;
+    --surface: #171c24;
+    --ink: #e8ecf1;
+    --muted: #9aa5b2;
+    --rule: #28303b;
+    --faint: #1d242d;
+    --action: #8f9cff;
+    --action-soft: #232a52;
+    --action-ink: #0b0f26;
+    --mark: #5a4b0c;
+    --mark-ink: #ffe98a;
+    --ok: #66d4a0;
+    --ok-soft: #13382a;
+    --warn: #f0b765;
+    --warn-soft: #3b2a0c;
+    --bad: #ff8d86;
+    --bad-soft: #43201e;
+    color-scheme: dark;
+  }
+}
+
+html {
+  background: var(--ground);
+}
+body {
+  background: var(--ground);
+  color: var(--ink);
+  font-family: "Geist Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-feature-settings: "ss01", "cv11";
+  -webkit-font-smoothing: antialiased;
+}
+:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+::selection {
+  background: var(--action-soft);
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -12,6 +12,11 @@ export function formatMoney(amount: string, currency: string): string {
   return `${groupDigits(amount)} ${currency}`;
 }
 
+/** "cfo" is an acronym, the other roles are words: CFO, Manager, Finance. */
+export function roleLabel(role: string): string {
+  return role.toLowerCase() === "cfo" ? "CFO" : role.charAt(0).toUpperCase() + role.slice(1);
+}
+
 export function formatDate(iso: string | null | undefined): string {
   return iso ? iso.slice(0, 10) : "";
 }
