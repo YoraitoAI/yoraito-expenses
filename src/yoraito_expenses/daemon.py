@@ -68,6 +68,12 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
     def health():
         return {"status": "ok", "version": __version__}
 
+    @app.get("/api/config")
+    def config():
+        """What the interface needs to know before it shows a form: the base currency and the receipt rules."""
+        return {"base_currency": svc.base_currency, "receipt_required_over": str(svc.policy.receipt_required_over),
+                "max_receipt_bytes": receipts.MAX_BYTES}
+
     @app.get("/api/expenses")
     def list_expenses(status: str | None = None):
         rows = [e for e in svc.all().values() if status in (None, e["status"])]

@@ -16,15 +16,20 @@ export function describeError(status: number, body: { error?: unknown; detail?: 
   return typeof message === "string" ? message : fallback;
 }
 
+/** A string body is JSON. A FormData body must not get a Content-Type: the browser adds one with its boundary. */
+export function requestHeaders(identity: Identity, body?: BodyInit | null): Record<string, string> {
+  return {
+    Accept: "application/json",
+    ...(typeof body === "string" ? { "Content-Type": "application/json" } : {}),
+    ...identityHeaders(identity),
+  };
+}
+
 export async function api<T>(path: string, identity: Identity, init: RequestInit = {}): Promise<T> {
   const response = await fetch(path, {
     ...init,
     credentials: "same-origin",
-    headers: {
-      Accept: "application/json",
-      ...(init.body ? { "Content-Type": "application/json" } : {}),
-      ...identityHeaders(identity),
-    },
+    headers: requestHeaders(identity, init.body),
   });
   if (!response.ok) {
     let body = null;

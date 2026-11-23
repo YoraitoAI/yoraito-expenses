@@ -1,7 +1,8 @@
 /** `#/expenses/<id>` is a detail page, anything else is the list. Hash routing needs no server-side fallback. */
-export type Route = { page: "list" } | { page: "expense"; id: string };
+export type Route = { page: "list" } | { page: "new" } | { page: "expense"; id: string };
 
 export function parseRoute(hash: string): Route {
+  if (/^#\/new\/?$/.test(hash)) return { page: "new" };
   const m = /^#\/expenses\/([^/?#]+)/.exec(hash);
   if (!m) return { page: "list" };
   try {

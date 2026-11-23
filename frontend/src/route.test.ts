@@ -5,6 +5,11 @@ describe("parseRoute", () => {
   it("shows the list by default", () => {
     for (const hash of ["", "#", "#/", "#/other", "#/expenses", "#/expenses/"]) expect(parseRoute(hash)).toEqual({ page: "list" });
   });
+  it("opens the new-expense page", () => {
+    expect(parseRoute("#/new")).toEqual({ page: "new" });
+    expect(parseRoute("#/new/")).toEqual({ page: "new" });
+    expect(parseRoute("#/newer")).toEqual({ page: "list" });
+  });
   it("opens an expense by id", () => {
     expect(parseRoute("#/expenses/abc-123")).toEqual({ page: "expense", id: "abc-123" });
     expect(parseRoute("#/expenses/a%20b")).toEqual({ page: "expense", id: "a b" });
