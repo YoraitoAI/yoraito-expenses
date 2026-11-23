@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { api } from "../api";
-import { exportUrl } from "../exports";
+import { api, download } from "../api";
+import { canExportEvidence, evidenceUrl, exportUrl } from "../exports";
 import { formatDate, formatMoney } from "../format";
 import type { Identity } from "../identity";
 import { type Expense, STATUSES } from "../types";
@@ -10,6 +10,7 @@ import { SummaryStrip } from "./SummaryStrip";
 
 export function ExpenseList({ identity }: { identity: Identity }) {
   const [status, setStatus] = useState("");
+  const [packing, setPacking] = useState(false);
   const [rows, setRows] = useState<Expense[] | null>(null);
   const [error, setError] = useState("");
 
@@ -39,6 +40,22 @@ export function ExpenseList({ identity }: { identity: Identity }) {
           <a className={btn} href={exportUrl(status)} download="expenses.csv">
             Export CSV
           </a>
+          {canExportEvidence(identity) && (
+            <button
+              className={btn}
+              disabled={packing}
+              title="A ZIP with these expenses, their receipts, their approval history and a manifest of hashes"
+              onClick={() => {
+                setPacking(true);
+                setError("");
+                download(evidenceUrl(status), identity, "evidence-pack.zip")
+                  .catch((e: Error) => setError(e.message))
+                  .finally(() => setPacking(false));
+              }}
+            >
+              {packing ? "Preparing…" : "Evidence pack"}
+            </button>
+          )}
         </div>
       </div>
       <SummaryStrip identity={identity} />

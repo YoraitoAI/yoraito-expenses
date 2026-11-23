@@ -42,3 +42,23 @@ export async function api<T>(path: string, identity: Identity, init: RequestInit
   }
   return response.json() as Promise<T>;
 }
+
+/** Fetch a file with the person's identity headers (a plain link cannot send them) and hand it to the browser to save. */
+export async function download(path: string, identity: Identity, filename: string): Promise<void> {
+  const response = await fetch(path, { credentials: "same-origin", headers: requestHeaders(identity) });
+  if (!response.ok) {
+    let body = null;
+    try {
+      body = await response.json();
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(response.status, describeError(response.status, body, response.statusText || "Download failed"));
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
