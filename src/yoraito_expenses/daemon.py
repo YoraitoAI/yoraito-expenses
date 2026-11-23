@@ -10,15 +10,17 @@ from __future__ import annotations
 import os
 from datetime import date
 
-from fastapi import Body, FastAPI, Header, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi import Body, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
 from yoraito_core import installkey
 from yoraito_core.localapi import LocalGuard
 from yoraito_core.mcp.values import jsonable
 from yoraito_core.secretstore import KeyringSecretStore
 from yoraito_core.storage import SnapshotStore
 
-from . import __version__, snapshots
+from . import __version__, receipts, snapshots
+from .capture import ScanService, review
+from .duplicates import find_duplicates
 from .events import EventLog
 from .paths import events_path, snapshot_root
 from .policy import PolicyError, ROLES
@@ -39,8 +41,10 @@ def _actor(user: str | None, roles: str | None) -> Actor:
     return Actor(user, frozenset(names))
 
 
-def create_app(service: ExpenseService | None = None, *, port: int | None = None, guard: bool = True) -> FastAPI:
+def create_app(service: ExpenseService | None = None, *, port: int | None = None, guard: bool = True,
+               scans: ScanService | None = None) -> FastAPI:
     svc = service or ExpenseService(EventLog(events_path()), base_currency=os.environ.get("YORAITO_BASE_CURRENCY", "USD"))
+    scans = scans or ScanService()
     app = FastAPI(title="yoraito-expenses", version=__version__)
 
     @app.exception_handler(PolicyError)
@@ -51,6 +55,10 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
     @app.exception_handler(NotFound)
     async def _missing(request, exc):
         return JSONResponse({"error": str(exc.args[0])}, status_code=404)
+
+    @app.exception_handler(receipts.ReceiptError)
+    async def _bad_receipt(request, exc):
+        return JSONResponse({"error": str(exc)}, status_code=400)
 
     @app.exception_handler(ValueError)
     async def _invalid(request, exc):
@@ -73,14 +81,49 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
     def create_expense(body: dict = Body(...), x_yoraito_user: str | None = Header(None),
                        x_yoraito_roles: str | None = Header(None)):
         actor = _actor(x_yoraito_user, x_yoraito_roles)
+        sha = body.get("receipt_sha256")
+        ocr_result = None
+        if sha:
+            if not receipts.verify(sha):
+                raise HTTPException(422, "receipt_sha256 does not match a stored receipt; upload it first")
+            # The OCR result comes from the daemon's own scan, never from the client.
+            scan = scans.result(sha)
+            if scan is not None:
+                ocr_result = {"scan": scan, "review": review(scan, body)}
         try:
             exp = svc.create(actor, body["amount"], body["currency"], body["vendor"], date.fromisoformat(body["date"]),
                              category_id=body.get("category_id"), description=body.get("description", ""),
                              department=body.get("department"), project_id=body.get("project_id"),
-                             fx_rate=body.get("fx_rate"), splits=body.get("splits"))
+                             fx_rate=body.get("fx_rate"), splits=body.get("splits"),
+                             receipt_sha256=sha, ocr_result=ocr_result)
         except KeyError as exc:
             raise HTTPException(422, f"missing field: {exc.args[0]}") from None
         return jsonable(exp)
+
+    @app.post("/api/receipts")
+    async def upload_receipt(file: UploadFile = File(...), x_yoraito_user: str | None = Header(None),
+                             x_yoraito_roles: str | None = Header(None)):
+        """Store a receipt and start reading it. Poll ``/scan``; nothing is created until the person confirms."""
+        _actor(x_yoraito_user, x_yoraito_roles)
+        data = await file.read(receipts.MAX_BYTES + 1)  # never buffer more than the cap
+        stored = receipts.store(data)
+        status = scans.submit(stored)
+        duplicates = [m.to_dict() for m in find_duplicates({"receipt_sha256": stored.sha256}, list(svc.all().values()))]
+        return {"sha256": stored.sha256, "media_type": stored.media_type, "already_stored": stored.already_stored,
+                "scan_status": status, "duplicates": duplicates}
+
+    @app.get("/api/receipts/{sha256}/scan")
+    def receipt_scan(sha256: str):
+        if receipts.find(sha256) is None:
+            raise NotFound(f"no receipt {sha256[:12]}")
+        return scans.status(sha256)
+
+    @app.get("/api/receipts/{sha256}/file")
+    def receipt_file(sha256: str):
+        found = receipts.find(sha256)
+        if found is None:
+            raise NotFound(f"no receipt {sha256[:12]}")
+        return FileResponse(found.path, media_type=found.media_type)
 
     @app.post("/api/expenses/{expense_id}/{action}")
     def act(expense_id: str, action: str, body: dict = Body(default={}), x_yoraito_user: str | None = Header(None),
