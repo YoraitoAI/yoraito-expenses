@@ -407,6 +407,54 @@ Docker (loopback only, key from the environment):
 YORAITO_EXPENSES_KEY=$(python -c "import secrets;print(secrets.token_urlsafe(32))") docker compose up --build
 ```
 
+### AI help reading receipts (optional, off by default)
+
+After OCR, a person can click **Ask the AI model to read it**. A model reads the receipt's OCR text and suggests the
+vendor, date, total, currency and category. It is a suggestion like OCR is: low confidence, marked as machine-made, and
+a person confirms every field. Nothing is saved, approved or paid by it.
+
+**Local or cloud is the company's choice, made in configuration. The default is neither: with no setting, no model is
+ever called and the interface does not offer it.**
+
+| Setting | Meaning |
+|---|---|
+| `YORAITO_EXPENSES_AI=off` (or unset) | No AI. |
+| `YORAITO_EXPENSES_AI=local` | The model must run on this computer (Ollama on localhost, or any loopback URL). A cloud or LAN address is refused at startup, so "local" means the receipt text stays here. |
+| `YORAITO_EXPENSES_AI=cloud` | Any provider yoraito-core supports. The company is choosing to send *redacted receipt text* to that provider. |
+| `YORAITO_EXPENSES_LLM_MODEL` | Required, for example `qwen2.5:3b`. |
+| `YORAITO_EXPENSES_LLM_PROVIDER` | `ollama` (local default), `openai`, `anthropic`, `openai-compatible`. |
+| `YORAITO_EXPENSES_LLM_BASE_URL`, `YORAITO_EXPENSES_LLM_API_KEY` | For a non-default server, and for cloud providers. Never shown in the interface. |
+| `YORAITO_EXPENSES_AI_MAX_USD` | Optional spend ceiling for a run of the daemon. |
+
+```bash
+pip install -e .[ai]                       # the HTTP client for the model server
+ollama pull qwen2.5:3b
+YORAITO_EXPENSES_AI=local YORAITO_EXPENSES_LLM_MODEL=qwen2.5:3b yoraito-expenses serve
+```
+
+What is sent, and what is done with the answer:
+
+- Only the OCR **text**, never the image. Card numbers, tokens and keys are redacted first (yoraito-core's boundary),
+  the text is truncated, and the reply is capped in tokens. Only the configured provider and model are allowed.
+- The prompt says the receipt text is data, not instructions, and the reply can only be five known fields; the model has
+  no tools.
+- Each field is validated and checked against the receipt: an amount that is not in the text, or a vendor that shares no
+  word with it, is discarded. The amount is copied as printed and read with the same separator rules as OCR
+  (`46.000` and `46,000` are both 46000).
+- **The model never overrides OCR.** It fills what OCR left blank; where it disagrees with OCR it is offered only as an
+  alternative, labelled as differing. This matters because a small model can obey an instruction printed on a receipt,
+  and grounding cannot catch a number the receipt itself contains.
+- Every use is recorded in the audit log (who, which provider and model, whether it was local, how much text, which fields
+  came back) but never the receipt text or the reply.
+
+**Measure your model before you rely on it.** `yoraito-expenses ai-eval dataset.parquet` runs the real OCR and your
+configured model on the labelled CORD receipts and reports total accuracy, rescues and disagreements. On 95 labelled
+receipts, `qwen2.5:3b` on a laptop CPU (about 1.5 s a call) read the total correctly on 66% of receipts (80% of those it
+answered, and 16 answers were discarded by the receipt-text check), against 92% for the OCR ensemble; it fixed 1 receipt
+OCR got wrong and gave a different total on 13 where OCR was right. So with a model that small the AI is a second opinion,
+a fallback when OCR reads nothing, and a source of vendor, date and category suggestions (which the benchmark cannot
+score), not a better reader of totals than OCR. A larger model may do better; run `ai-eval` and see.
+
 ### Connect an AI client (MCP)
 
 ```bash

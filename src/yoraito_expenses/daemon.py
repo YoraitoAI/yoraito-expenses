@@ -15,13 +15,15 @@ from decimal import Decimal, InvalidOperation
 from fastapi import Body, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.background import BackgroundTask
+from yoraito_core.aiboundary import PolicyError as AiPolicyError
+from yoraito_core.llm import LLMError
 from yoraito_core import installkey
 from yoraito_core.localapi import LocalGuard
 from yoraito_core.mcp.values import jsonable
 from yoraito_core.secretstore import KeyringSecretStore
 from yoraito_core.storage import SnapshotStore
 
-from . import __version__, activity, evidence, export, notify, receipts, reports, snapshots, webauth
+from . import __version__, activity, ai_assist, evidence, export, notify, receipts, reports, snapshots, webauth
 from .capture import ScanService, review
 from .duplicates import find_duplicates
 from .events import EventLog
@@ -59,6 +61,15 @@ def _policy_from_env() -> Policy:
     return Policy(mileage_rate=rate, mileage_unit=os.environ.get("YORAITO_MILEAGE_UNIT", "km").strip() or "km")
 
 
+def _assistant_from_env() -> ai_assist.Assistant | None:
+    """The AI assistant if the company turned it on (YORAITO_EXPENSES_AI), else None. A bad setting stops startup."""
+    try:
+        settings = ai_assist.settings_from_env(dict(os.environ))
+    except ai_assist.AiConfigError as exc:
+        raise SystemExit(str(exc)) from None
+    return ai_assist.Assistant(ai_assist.build_llm(settings, dict(os.environ)), settings) if settings else None
+
+
 def default_service() -> ExpenseService:
     """The service over this install's event log, with the policy taken from the environment."""
     return ExpenseService(EventLog(events_path()), _policy_from_env(),
@@ -66,7 +77,7 @@ def default_service() -> ExpenseService:
 
 
 def create_app(service: ExpenseService | None = None, *, port: int | None = None, guard: bool = True,
-               scans: ScanService | None = None) -> FastAPI:
+               scans: ScanService | None = None, assistant: ai_assist.Assistant | None = None) -> FastAPI:
     svc = service or default_service()
     scans = scans or ScanService()
     app = FastAPI(title="yoraito-expenses", version=__version__)
@@ -99,7 +110,9 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
                 "max_receipt_bytes": receipts.MAX_BYTES,
                 "segregation_of_duties": svc.policy.segregation_of_duties,
                 "budget_warn_pct": str(svc.policy.budget_warn_pct), "budget_block_pct": str(svc.policy.budget_block_pct),
-                "mileage_rate": str(svc.policy.mileage_rate), "mileage_unit": svc.policy.mileage_unit}
+                "mileage_rate": str(svc.policy.mileage_rate), "mileage_unit": svc.policy.mileage_unit,
+                # null when the company has not turned AI on; otherwise only what is safe to show (never a key or URL)
+                "ai": assistant.describe() if assistant else None}
 
     @app.get("/api/summary")
     def summary():
@@ -367,6 +380,30 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
             state = {**state, "category_suggestion": svc.suggest_category(vendor)}
         return state
 
+    @app.post("/api/receipts/{sha256}/assist")
+    def assist_receipt(sha256: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Ask the configured AI model to read this receipt's OCR text. A suggestion only; see ai_assist.py."""
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
+        if assistant is None:
+            raise HTTPException(501, "AI help is not turned on. Set YORAITO_EXPENSES_AI to local or cloud (see the README).")
+        if receipts.find(sha256) is None:
+            raise HTTPException(404, "no such receipt")
+        scan = scans.result(sha256)
+        if scan is None:
+            raise HTTPException(409, "the receipt has not finished being read yet")
+        try:
+            result = assistant.read_receipt(ai_assist.receipt_text(scan), list(svc.categories().values()))
+        except AiPolicyError as exc:  # the boundary refused: a spend or token ceiling
+            raise HTTPException(409, str(exc)) from None
+        except LLMError as exc:
+            raise HTTPException(502, f"the AI model could not be reached or answered badly: {exc}") from None
+        desc = assistant.describe()
+        # Audit: who used which model, whether it was local, how much text, which fields came back. Never the text or reply.
+        svc.log.append("ai.assist", sha256, actor.user_id, {"provider": desc["provider"], "model": desc["model"],
+                                                            "local": desc["local"], "chars": result["chars"],
+                                                            "fields": sorted(result["fields"]), "dropped": len(result["dropped"])})
+        return {**ai_assist.as_suggestions(result, desc, scan), "dropped": result["dropped"], "ai": desc}
+
     @app.get("/api/receipts/{sha256}/file")
     def receipt_file(sha256: str):
         found = receipts.find(sha256)
@@ -457,4 +494,4 @@ def run(host: str = "127.0.0.1", port: int = 8787) -> None:
     notifier = notify.from_env(dict(os.environ), data_root() / "notify-state.json")
     if notifier is not None:
         notifier.start(lambda: (svc.log.read(), svc.all()))
-    uvicorn.run(create_app(svc, port=port), host=host, port=port)
+    uvicorn.run(create_app(svc, port=port, assistant=_assistant_from_env()), host=host, port=port)
