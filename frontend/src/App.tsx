@@ -3,6 +3,7 @@ import { api } from "./api";
 import { BudgetsPage } from "./components/BudgetsPage";
 import { CaptureView } from "./components/CaptureView";
 import { CategoriesPage } from "./components/CategoriesPage";
+import { DelegationsPage } from "./components/DelegationsPage";
 import { ExpenseDetail } from "./components/ExpenseDetail";
 import { ExpenseList } from "./components/ExpenseList";
 import { IdentityMenu } from "./components/IdentityMenu";
@@ -11,6 +12,7 @@ import { ProposalsPage } from "./components/ProposalsPage";
 import { QueuePage } from "./components/QueuePage";
 import { ReimbursementsPage } from "./components/ReimbursementsPage";
 import { ReportsPage } from "./components/ReportsPage";
+import { type Delegation, delegatedTo } from "./delegations";
 import { type Identity, loadIdentity, saveIdentity } from "./identity";
 import { type Proposal, pendingFor } from "./proposals";
 import { type Route, parseRoute } from "./route";
@@ -21,6 +23,7 @@ const NAV: { label: string; href: string; pages: Route["page"][] }[] = [
   { label: "Expenses", href: "#/", pages: ["list", "expense"] },
   { label: "Waiting for me", href: "#/queue", pages: ["queue"] },
   { label: "Proposals", href: "#/proposals", pages: ["proposals"] },
+  { label: "Delegation", href: "#/delegation", pages: ["delegation"] },
   { label: "Reimbursements", href: "#/reimbursements", pages: ["reimbursements"] },
   { label: "Budgets", href: "#/budgets", pages: ["budgets"] },
   { label: "Spend", href: "#/reports", pages: ["reports"] },
@@ -51,6 +54,16 @@ export default function App() {
   }, [identity.user, rolesKey]);
   // On every page change, and (through onDecided) right after a decision on the proposals page itself.
   useEffect(refreshWaiting, [hash, refreshWaiting]);
+  // Authority other people have handed to this person today. It is looked up, not typed in or saved, and re-read on
+  // every page change and right after a delegation is made or revoked, so "Waiting for me" matches who is covering.
+  const [delegated, setDelegated] = useState<Identity["delegated"]>([]);
+  const refreshDelegated = useCallback(() => {
+    api<Delegation[]>("/api/delegations", identity)
+      .then((all) => setDelegated(delegatedTo(all, identity.user)))
+      .catch(() => setDelegated([]));
+  }, [identity.user]);
+  useEffect(refreshDelegated, [hash, refreshDelegated]);
+  const acting: Identity = { ...identity, delegated };
   // If the daemon cannot be asked, assume segregation of duties is on: the safe default, and the daemon enforces it anyway.
   const segregation = config?.segregation_of_duties ?? true;
   const currency = config?.base_currency ?? "USD";
@@ -101,25 +114,27 @@ export default function App() {
       </p>
       <main className="mx-auto max-w-6xl px-4 py-8">
         {route.page === "new" ? (
-          <CaptureView identity={identity} />
+          <CaptureView identity={acting} />
         ) : route.page === "queue" ? (
-          <QueuePage identity={identity} segregation={segregation} />
+          <QueuePage identity={acting} segregation={segregation} />
         ) : route.page === "proposals" ? (
-          <ProposalsPage identity={identity} onDecided={refreshWaiting} />
+          <ProposalsPage identity={acting} onDecided={refreshWaiting} />
+        ) : route.page === "delegation" ? (
+          <DelegationsPage identity={identity} onChanged={refreshDelegated} />
         ) : route.page === "mileage" ? (
-          <MileagePage identity={identity} />
+          <MileagePage identity={acting} />
         ) : route.page === "reimbursements" ? (
-          <ReimbursementsPage identity={identity} segregation={segregation} />
+          <ReimbursementsPage identity={acting} segregation={segregation} />
         ) : route.page === "budgets" ? (
-          <BudgetsPage identity={identity} currency={currency} warnAt={Number(config?.budget_warn_pct) || 80} blockAt={Number(config?.budget_block_pct) || 100} />
+          <BudgetsPage identity={acting} currency={currency} warnAt={Number(config?.budget_warn_pct) || 80} blockAt={Number(config?.budget_block_pct) || 100} />
         ) : route.page === "reports" ? (
-          <ReportsPage identity={identity} currency={currency} />
+          <ReportsPage identity={acting} currency={currency} />
         ) : route.page === "categories" ? (
-          <CategoriesPage identity={identity} currency={currency} />
+          <CategoriesPage identity={acting} currency={currency} />
         ) : route.page === "expense" ? (
-          <ExpenseDetail id={route.id} identity={identity} segregation={segregation} />
+          <ExpenseDetail id={route.id} identity={acting} segregation={segregation} />
         ) : (
-          <ExpenseList identity={identity} />
+          <ExpenseList identity={acting} />
         )}
       </main>
     </div>

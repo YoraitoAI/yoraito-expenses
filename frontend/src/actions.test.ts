@@ -107,3 +107,32 @@ describe("queuesFor", () => {
     expect(queuesFor(list, who("", "manager", "finance"))).toEqual({ toApprove: [], toSchedule: [], toPay: [] });
   });
 });
+
+describe("delegated approval", () => {
+  const erin = (...d: { role: string; delegator: string }[]): Identity => ({ user: "erin", roles: ["employee"], delegated: d });
+  const forBob = { role: "manager", delegator: "bob" };
+  it("lets a delegate decide a step needing the delegated role", () => {
+    expect(canDecide(submitted(), erin(forBob))).toBe(true);
+    expect(availableActions(submitted(), erin(forBob))).toEqual(["approve", "reject"]);
+  });
+  it("does not cover another role, nor someone with no delegation", () => {
+    expect(canDecide(submitted({ levels: ["finance"] }), erin(forBob))).toBe(false);
+    expect(canDecide(submitted(), erin())).toBe(false);
+  });
+  it("never lets the delegate decide the delegator's own expense, or one the delegator already approved", () => {
+    expect(canDecide(submitted({ owner: "bob" }), erin(forBob))).toBe(false);
+    expect(canDecide(submitted({ levels: ["manager", "manager"], approvals: [approval("bob")] }), erin(forBob))).toBe(false);
+  });
+  it("still keeps the delegate from their own expense", () => {
+    expect(canDecide(submitted({ owner: "erin" }), erin(forBob))).toBe(false);
+  });
+  it("counts the person a proxy acted for as having approved", () => {
+    const proxied = submitted({ levels: ["manager", "finance"], approvals: [{ ...approval("erin"), on_behalf_of: "bob" }] });
+    expect(canDecide(proxied, who("bob", "manager", "finance"))).toBe(false); // bob's authority was already used
+    expect(canPay(exp({ status: "approved", approvals: [{ ...approval("erin"), on_behalf_of: "bob" }] }), who("bob", "finance"))).toBe(false);
+    expect(canPay(exp({ status: "approved", approvals: [{ ...approval("erin"), on_behalf_of: "bob" }] }), carol)).toBe(true);
+  });
+  it("without segregation of duties a delegation applies as is", () => {
+    expect(canDecide(submitted({ owner: "bob" }), erin(forBob), false)).toBe(true);
+  });
+});

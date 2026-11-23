@@ -3,9 +3,15 @@
 
 export const ROLES = ["employee", "manager", "finance", "cfo", "admin"] as const;
 export type Role = (typeof ROLES)[number];
+/** Approving authority someone else has handed to this person for now. Looked up from the daemon, never saved or sent. */
+export interface Delegated {
+  role: string;
+  delegator: string;
+}
 export interface Identity {
   user: string;
   roles: Role[];
+  delegated?: Delegated[];
 }
 
 const STORAGE_KEY = "yoraito-expenses.identity";

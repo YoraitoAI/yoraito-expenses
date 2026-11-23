@@ -9,6 +9,9 @@ export interface Approval {
   role: string;
   comment?: string;
   ts: string;
+  /** Set when a delegate decided using someone else's authority: that someone's id. */
+  on_behalf_of?: string;
+  delegation_id?: string;
 }
 
 export interface Duplicate {

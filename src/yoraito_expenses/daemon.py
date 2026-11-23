@@ -204,6 +204,26 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         return FileResponse(tmp.name, media_type="application/zip", filename="evidence-pack.zip",
                             background=BackgroundTask(os.unlink, tmp.name))
 
+    @app.get("/api/delegations")
+    def list_delegations():
+        """Every delegation of approval authority, newest first, with its status today."""
+        return jsonable(svc.delegation_list())
+
+    @app.post("/api/delegations")
+    def create_delegation(body: dict = Body(...), x_yoraito_user: str | None = Header(None),
+                          x_yoraito_roles: str | None = Header(None)):
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
+        try:
+            return jsonable(svc.delegate(actor, str(body["delegate"]), str(body["role"]),
+                                         date.fromisoformat(body["start"]), date.fromisoformat(body["end"])))
+        except KeyError as exc:
+            raise HTTPException(422, f"missing field: {exc.args[0]}") from None
+
+    @app.post("/api/delegations/{delegation_id}/revoke")
+    def revoke_delegation(delegation_id: str, x_yoraito_user: str | None = Header(None),
+                          x_yoraito_roles: str | None = Header(None)):
+        return jsonable(svc.revoke_delegation(_actor(x_yoraito_user, x_yoraito_roles), delegation_id))
+
     @app.get("/api/proposals")
     def list_proposals(status: str | None = None):
         return jsonable(svc.proposals(status))

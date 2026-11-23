@@ -17,6 +17,14 @@ describe("mileage route", () => {
   });
 });
 
+describe("delegation route", () => {
+  it("opens the delegation page", () => {
+    expect(parseRoute("#/delegation")).toEqual({ page: "delegation" });
+    expect(parseRoute("#/delegation/")).toEqual({ page: "delegation" });
+    expect(parseRoute("#/delegations")).toEqual({ page: "list" });
+  });
+});
+
 describe("parseRoute", () => {
   it("shows the list by default", () => {
     for (const hash of ["", "#", "#/", "#/other", "#/expenses", "#/expenses/"]) expect(parseRoute(hash)).toEqual({ page: "list" });
