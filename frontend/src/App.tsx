@@ -83,7 +83,7 @@ export default function App() {
         ) : route.page === "queue" ? (
           <QueuePage identity={identity} segregation={segregation} />
         ) : route.page === "budgets" ? (
-          <BudgetsPage identity={identity} currency={currency} />
+          <BudgetsPage identity={identity} currency={currency} warnAt={Number(config?.budget_warn_pct) || 80} blockAt={Number(config?.budget_block_pct) || 100} />
         ) : route.page === "reports" ? (
           <ReportsPage identity={identity} currency={currency} />
         ) : route.page === "categories" ? (
