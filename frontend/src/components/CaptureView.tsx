@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
-import { type CategorySuggestion, type Scan, pageNote, prefill } from "../capture";
+import { type AssistResult, type CategorySuggestion, type Scan, assistWarning, mergeAssist, pageNote, pickCategory, prefill } from "../capture";
 import { type EvidenceField, type EvidenceScan, evidenceFor } from "../evidence";
 import type { Identity } from "../identity";
 import type { Category, Config, Expense, UploadResult } from "../types";
-import { card, notice } from "../ui/styles";
+import { btn, card, notice } from "../ui/styles";
 import { ReceiptEvidence } from "./ReceiptEvidence";
 import { ReceiptForm } from "./ReceiptForm";
 
@@ -57,13 +57,30 @@ export function CaptureView({ identity }: { identity: Identity }) {
   const [error, setError] = useState("");
   const [active, setActive] = useState<EvidenceField | null>(null);
   const scan = useScan(upload?.sha256 ?? null, identity);
+  // The AI model's reading, only ever asked for by a click and only when the company turned AI help on.
+  const [assist, setAssist] = useState<AssistResult | null>(null);
+  const [assisting, setAssisting] = useState(false);
 
   useEffect(() => {
     api<Config>("/api/config", identity).then(setConfig).catch((e: Error) => setError(e.message));
     api<Category[]>("/api/categories", identity).then(setCategories).catch(() => setCategories([]));
   }, []);
 
+  const askAi = async () => {
+    if (!upload) return;
+    setAssisting(true);
+    setError("");
+    try {
+      setAssist(await api<AssistResult>(`/api/receipts/${upload.sha256}/assist`, identity, { method: "POST" }));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setAssisting(false);
+    }
+  };
+
   const send = async (file: File) => {
+    setAssist(null);
     setError("");
     if (config && file.size > config.max_receipt_bytes) {
       return setError(`That file is larger than the ${Math.floor(config.max_receipt_bytes / 1024 / 1024)} MB limit.`);
@@ -97,6 +114,9 @@ export function CaptureView({ identity }: { identity: Identity }) {
   const ready = config !== null && (manual || (upload !== null && !reading));
   const isImage = upload?.media_type.startsWith("image/");
   const evidence = useMemo(() => (scan?.status === "done" ? evidenceFor(scan.result) : []), [scan]);
+  const ocrScan = scan?.status === "done" ? (scan.result ?? null) : null;
+  const readScan = useMemo(() => mergeAssist(ocrScan, assist), [ocrScan, assist]);
+  const finishedReading = upload !== null && (scan?.status === "done" || scan?.status === "failed");
 
   return (
     <section>
@@ -156,6 +176,21 @@ export function CaptureView({ identity }: { identity: Identity }) {
       {scan?.status === "done" && <p className={`mb-4 ${notice.info}`}>Check every field against the receipt: a "high" reading is usually, not always, right.</p>}
       {scan?.status === "done" && pageNote(scan.result?.pages) && <p className={`mb-4 ${notice.warn}`}>{pageNote(scan.result?.pages)}</p>}
 
+      {config?.ai && finishedReading && !assist && (
+        <div className={`mb-4 ${notice.info}`}>
+          <p className="mb-2">{assistWarning(config.ai)}</p>
+          <button className={btn} disabled={assisting} onClick={askAi}>
+            {assisting ? "Asking the AI model…" : "Ask the AI model to read it (refreshes the suggested fields)"}
+          </button>
+        </div>
+      )}
+      {assist && (
+        <p className={`mb-4 ${notice.info}`}>
+          The AI model's reading is added as a suggestion, marked low confidence, and OCR's own reading is kept where they differ.
+          {assist.dropped.length > 0 && ` ${assist.dropped.length} value${assist.dropped.length > 1 ? "s were" : " was"} discarded because ${assist.dropped.length > 1 ? "they" : "it"} could not be found on the receipt.`}
+        </p>
+      )}
+
       {ready && config && (
         <div className="grid gap-6 md:grid-cols-2">
           {upload && (
@@ -182,8 +217,8 @@ export function CaptureView({ identity }: { identity: Identity }) {
           <div className={`${card} p-5 ${upload ? "" : "md:col-span-2"}`}>
             <ReceiptForm
               // a new scan result must reset the form, so it is part of the key
-              key={`${upload?.sha256 ?? "manual"}:${scan?.status ?? ""}`}
-              prefill={prefill(scan?.status === "done" ? (scan.result ?? null) : null, scan?.category_suggestion ?? null, config.base_currency)}
+              key={`${upload?.sha256 ?? "manual"}:${scan?.status ?? ""}:${assist ? "ai" : ""}`}
+              prefill={prefill(readScan, pickCategory(scan?.category_suggestion, assist), config.base_currency)}
               baseCurrency={config.base_currency}
               categories={categories}
               receiptSha256={upload?.sha256 ?? null}
