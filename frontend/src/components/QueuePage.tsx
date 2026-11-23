@@ -10,13 +10,13 @@ const today = () => new Date().toISOString().slice(0, 10);
 function Row({ e, extra }: { e: Expense; extra?: React.ReactNode }) {
   const next = e.status === "submitted" ? e.levels[e.approvals.length] : null;
   return (
-    <li className="flex items-center gap-3 border-t border-slate-100 py-2 text-sm first:border-t-0">
+    <li className="flex items-center gap-3 border-t border-faint py-2 text-sm first:border-t-0">
       {extra}
-      <a className="min-w-0 flex-1 text-blue-700 hover:underline" href={`#/expenses/${e.id}`}>
-        {e.vendor || "(no vendor)"} <span className="text-slate-500">· {e.owner} · {formatDate(e.date)}</span>
+      <a className="min-w-0 flex-1 text-action hover:underline" href={`#/expenses/${e.id}`}>
+        {e.vendor || "(no vendor)"} <span className="text-muted">· {e.owner} · {formatDate(e.date)}</span>
       </a>
-      {e.flags.length > 0 && <span className="text-xs text-amber-700">{e.flags.length} flag{e.flags.length > 1 ? "s" : ""}</span>}
-      {next && <span className="text-xs text-slate-500">needs {next}</span>}
+      {e.flags.length > 0 && <span className="text-xs text-warn">{e.flags.length} flag{e.flags.length > 1 ? "s" : ""}</span>}
+      {next && <span className="text-xs text-muted">needs {next}</span>}
       <span className="tabular-nums">{formatMoney(e.base_amount, e.base_currency)}</span>
     </li>
   );
@@ -24,11 +24,11 @@ function Row({ e, extra }: { e: Expense; extra?: React.ReactNode }) {
 
 function Section({ title, empty, children }: { title: string; empty: string; children: React.ReactNode[] | null }) {
   return (
-    <section className="mb-6 rounded-lg bg-white p-4 shadow-sm">
+    <section className="mb-6 rounded-card border border-rule bg-surface p-4">
       <h3 className="mb-2 text-sm font-semibold">
-        {title} <span className="font-normal text-slate-500">({children?.length ?? 0})</span>
+        {title} <span className="font-normal text-muted">({children?.length ?? 0})</span>
       </h3>
-      {children && children.length > 0 ? <ul>{children}</ul> : <p className="text-sm text-slate-500">{empty}</p>}
+      {children && children.length > 0 ? <ul>{children}</ul> : <p className="text-sm text-muted">{empty}</p>}
     </section>
   );
 }
@@ -72,10 +72,10 @@ export function QueuePage({ identity, segregation }: { identity: Identity; segre
   return (
     <section>
       <h2 className="mb-4 text-lg font-semibold">Waiting for you</h2>
-      {!identity.user.trim() && <p className="mb-4 rounded bg-amber-50 p-3 text-sm text-amber-900">Enter your user id and roles at the top to see what is waiting for you.</p>}
-      {error && <p className="mb-4 rounded bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-      {done && <p className="mb-4 rounded bg-emerald-50 p-3 text-sm text-emerald-900">{done}</p>}
-      {!q && !error && <p className="text-sm text-slate-500">Loading…</p>}
+      {!identity.user.trim() && <p className="mb-4 rounded bg-warn-soft p-3 text-sm text-warn">Enter your user id and roles at the top to see what is waiting for you.</p>}
+      {error && <p className="mb-4 rounded bg-bad-soft p-3 text-sm text-bad">{error}</p>}
+      {done && <p className="mb-4 rounded bg-ok-soft p-3 text-sm text-ok">{done}</p>}
+      {!q && !error && <p className="text-sm text-muted">Loading…</p>}
       {q && (
         <>
           <Section title="To approve" empty="Nothing is waiting for your approval.">
@@ -85,18 +85,18 @@ export function QueuePage({ identity, segregation }: { identity: Identity; segre
             {q.toSchedule.map((e) => <Row key={e.id} e={e} extra={<input type="checkbox" aria-label={`select ${e.vendor}`} checked={picked.has(e.id)} onChange={() => toggle(e.id)} />} />)}
           </Section>
           {q.toSchedule.length > 0 && (
-            <div className="-mt-3 mb-6 flex flex-wrap items-end gap-3 rounded-lg bg-slate-100 p-3 text-sm">
-              <label className="text-xs text-slate-600">Method<br />
-                <select className="rounded border border-slate-300 px-2 py-1.5 text-sm" value={method} onChange={(e) => setMethod(e.target.value)}>{PAYMENT_METHODS.map((m) => <option key={m}>{m}</option>)}</select>
+            <div className="-mt-3 mb-6 flex flex-wrap items-end gap-3 rounded-lg bg-faint p-3 text-sm">
+              <label className="text-xs text-muted">Method<br />
+                <select className="rounded border border-rule px-2 py-1.5 text-sm" value={method} onChange={(e) => setMethod(e.target.value)}>{PAYMENT_METHODS.map((m) => <option key={m}>{m}</option>)}</select>
               </label>
-              <label className="text-xs text-slate-600">Pay on<br /><input className="rounded border border-slate-300 px-2 py-1.5 text-sm" value={date} onChange={(e) => setDate(e.target.value)} /></label>
-              <button disabled={busy || chosen.length === 0} onClick={schedule} className="rounded bg-blue-700 px-3 py-1.5 text-sm text-white disabled:opacity-50">
+              <label className="text-xs text-muted">Pay on<br /><input className="rounded border border-rule px-2 py-1.5 text-sm" value={date} onChange={(e) => setDate(e.target.value)} /></label>
+              <button disabled={busy || chosen.length === 0} onClick={schedule} className="rounded bg-action px-3 py-1.5 text-sm text-action-ink disabled:opacity-50">
                 Schedule {chosen.length || ""} selected as one batch
               </button>
             </div>
           )}
           <Section title="Scheduled, ready to pay" empty="Nothing is scheduled and waiting for payment.">
-            {q.toPay.map((e) => <Row key={e.id} e={e} extra={<span className="rounded bg-sky-100 px-2 py-0.5 text-xs text-sky-800">{e.method} · {formatDate(e.scheduled_date)}</span>} />)}
+            {q.toPay.map((e) => <Row key={e.id} e={e} extra={<span className="rounded bg-action-soft px-2 py-0.5 text-xs text-action">{e.method} · {formatDate(e.scheduled_date)}</span>} />)}
           </Section>
         </>
       )}
