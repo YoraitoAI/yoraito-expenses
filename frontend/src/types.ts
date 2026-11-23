@@ -41,3 +41,20 @@ export interface Expense {
   created_at: string;
   updated_at: string;
 }
+
+export interface Config {
+  base_currency: string;
+  receipt_required_over: string;
+  max_receipt_bytes: number;
+}
+export interface Category {
+  category_id: string;
+  name: string;
+}
+export interface UploadResult {
+  sha256: string;
+  media_type: string;
+  already_stored: boolean;
+  scan_status: string;
+  duplicates: Duplicate[];
+}
