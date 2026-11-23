@@ -14,19 +14,26 @@ export function nextApprovalRole(e: Expense): string | null {
   return e.status === "submitted" ? (e.levels[e.approvals.length] ?? null) : null;
 }
 
+/** Everyone who has approved, counting the person whose authority a delegate used as well as the delegate. */
+const approvedBy = (e: Expense, user: string) => e.approvals.some((a) => a.approver === user || a.on_behalf_of === user);
+
 export function canDecide(e: Expense, id: Identity, sod = true): boolean {
   const user = id.user.trim();
   const role = nextApprovalRole(e);
-  if (!user || !role || !hasRole(id, role)) return false;
+  if (!user || !role) return false;
+  const own = hasRole(id, role);
+  // A delegate may act for someone else, but never on that person's own expense or one they already approved.
+  const proxy = (id.delegated ?? []).some((d) => d.role === role && (!sod || (d.delegator !== e.owner && !approvedBy(e, d.delegator))));
+  if (!own && !proxy) return false;
   if (!sod) return true;
-  return e.owner !== user && !e.approvals.some((a) => a.approver === user);
+  return e.owner !== user && !approvedBy(e, user);
 }
 
 /** Finance (or admin) may schedule and pay; with segregation on, never the owner or one of the approvers. */
 export function canPay(e: Expense, id: Identity, sod = true): boolean {
   const user = id.user.trim();
   if (!user || !hasRole(id, "finance")) return false;
-  return !sod || (e.owner !== user && !e.approvals.some((a) => a.approver === user));
+  return !sod || (e.owner !== user && !approvedBy(e, user));
 }
 
 export function availableActions(e: Expense, id: Identity, sod = true): ActionKey[] {

@@ -110,7 +110,7 @@ export function ExpenseDetail({ id, identity, segregation }: { id: string; ident
                     <span>{roleLabel(role)}</span>
                     {done && (
                       <span className="text-muted">
-                        {done.approver}, {formatDate(done.ts)}
+                        {done.approver}{done.on_behalf_of ? ` for ${done.on_behalf_of}` : ""}, {formatDate(done.ts)}
                         {done.comment ? ` — “${done.comment}”` : ""}
                       </span>
                     )}

@@ -17,6 +17,7 @@ from decimal import Decimal
 from . import policy as pol
 from . import budgets as bud
 from . import categories as cat
+from . import delegations as dele
 from . import proposals as prop
 from . import states
 from .duplicates import find_duplicates
@@ -163,6 +164,83 @@ class ExpenseService:
         self._pending(proposal_id, actor)
         self.log.append("proposal.rejected", proposal_id, actor.user_id, {"comment": comment[:300]}, now)
         return prop.replay_proposals(self.log.read())[proposal_id]
+
+    # delegation
+    def delegations(self) -> dict[str, dict]:
+        return dele.replay_delegations(self.log.read())
+
+    def delegation_list(self, now: datetime | None = None) -> list[dict]:
+        """Every delegation, newest first, each with its ``status`` today (active, upcoming, expired or revoked)."""
+        today = self._today(now)
+        rows = [{**d, "status": dele.status(d, today)} for d in self.delegations().values()]
+        return sorted(rows, key=lambda d: (d["created_at"], d["delegation_id"]), reverse=True)
+
+    def delegate(self, actor: Actor, to: str, role: str, start: date, end: date, now: datetime | None = None) -> dict:
+        """Hand one approving role you hold to someone else from ``start`` to ``end`` inclusive."""
+        to = to.strip()
+        if role not in dele.DELEGABLE_ROLES:
+            raise ValueError(f"only these roles can be delegated: {', '.join(dele.DELEGABLE_ROLES)}")
+        if role not in actor.roles:
+            raise pol.PolicyError(f"you can only delegate a role you hold, and you do not hold {role}")
+        if not to:
+            raise ValueError("say who you are delegating to")
+        if to == actor.user_id:
+            raise ValueError("you cannot delegate to yourself")
+        if end < start:
+            raise ValueError("the end date is before the start date")
+        if (end - start).days + 1 > dele.MAX_DAYS:
+            raise ValueError(f"a delegation can last at most {dele.MAX_DAYS} days; for longer, change the person's role")
+        if end < self._today(now):
+            raise ValueError("that period is already over")
+        delegation_id = f"delegation-{uuid.uuid4().hex[:12]}"
+        self.log.append("delegation.set", delegation_id, actor.user_id,
+                        {"delegate": to, "role": role, "start": start, "end": end}, now)
+        return next(d for d in self.delegation_list(now) if d["delegation_id"] == delegation_id)
+
+    def revoke_delegation(self, actor: Actor, delegation_id: str, now: datetime | None = None) -> dict:
+        """Take a delegation back early. Only the person who gave it, or an admin."""
+        found = self.delegations().get(delegation_id)
+        if found is None:
+            raise NotFound(f"no delegation {delegation_id}")
+        if actor.user_id != found["delegator"] and pol.ADMIN not in actor.roles:
+            raise pol.PolicyError("only the person who delegated, or an admin, can revoke it")
+        if found["revoked_by"]:
+            raise ValueError("that delegation is already revoked")
+        self.log.append("delegation.revoked", delegation_id, actor.user_id, {}, now)
+        return next(d for d in self.delegation_list(now) if d["delegation_id"] == delegation_id)
+
+    @staticmethod
+    def _today(now: datetime | None) -> date:
+        return (now or datetime.now(timezone.utc)).date()
+
+    @staticmethod
+    def _approver_ids(exp: dict) -> list[str]:
+        """Everyone who has approved the expense, counting the person whose authority a delegate used as well as the
+        delegate, so neither can then decide or pay it again."""
+        return [name for a in exp["approvals"] for name in (a["approver"], a.get("on_behalf_of")) if name]
+
+    @staticmethod
+    def _proxy_fields(delegation: dict | None) -> dict:
+        return {"on_behalf_of": delegation["delegator"], "delegation_id": delegation["delegation_id"]} if delegation else {}
+
+    def _authorise_step(self, actor: Actor, exp: dict, role: str, now: datetime | None) -> dict | None:
+        """Check ``actor`` may decide the expense's current step. Returns the delegation used, or None if they have the
+        role themselves. A delegate still cannot decide an expense they own or already approved."""
+        previous = self._approver_ids(exp)
+        try:
+            pol.check_can_approve(actor.user_id, exp["owner"], previous, set(actor.roles), role, self.policy)
+            return None
+        except pol.PolicyError as refused:
+            if role in actor.roles or pol.ADMIN in actor.roles:
+                raise  # they have the role: the refusal is about this expense (their own, or a second level)
+            found, why = dele.usable(self.delegations(), actor.user_id, role, self._today(now), owner=exp["owner"],
+                                     people_who_decided=previous, segregation=self.policy.segregation_of_duties)
+            if found is None:
+                if why:
+                    raise pol.PolicyError(why) from None
+                raise
+        pol.check_can_approve(actor.user_id, exp["owner"], previous, set(actor.roles) | {role}, role, self.policy)
+        return found
 
     # categories and vendor rules (kept as events, like budgets)
     def categories(self) -> dict[str, dict]:
@@ -380,10 +458,9 @@ class ExpenseService:
         states.check_transition(exp["status"], "approve")
         step = len(exp["approvals"])
         role = exp["levels"][step]
-        pol.check_can_approve(actor.user_id, exp["owner"], [a["approver"] for a in exp["approvals"]], set(actor.roles),
-                              role, self.policy)
+        via = self._authorise_step(actor, exp, role, now)
         self.log.append("expense.approval", expense_id, actor.user_id,
-                        {"level": step + 1, "role": role, "comment": comment}, now)
+                        {"level": step + 1, "role": role, "comment": comment, **self._proxy_fields(via)}, now)
         if step + 1 == len(exp["levels"]):
             self.log.append("expense.approved", expense_id, actor.user_id, {"auto": False}, now)
         return self.get(expense_id)
@@ -394,9 +471,8 @@ class ExpenseService:
         exp = self.get(expense_id)
         states.check_transition(exp["status"], "reject")
         step = len(exp["approvals"])
-        pol.check_can_approve(actor.user_id, exp["owner"], [a["approver"] for a in exp["approvals"]], set(actor.roles),
-                              exp["levels"][step], self.policy)
-        self.log.append("expense.rejected", expense_id, actor.user_id, {"comment": comment}, now)
+        via = self._authorise_step(actor, exp, exp["levels"][step], now)
+        self.log.append("expense.rejected", expense_id, actor.user_id, {"comment": comment, **self._proxy_fields(via)}, now)
         return self.get(expense_id)
 
     def recall(self, actor: Actor, expense_id: str, now: datetime | None = None) -> dict:
@@ -423,7 +499,7 @@ class ExpenseService:
         exps = [self.get(i) for i in expense_ids]
         for exp in exps:
             states.check_transition(exp["status"], "schedule")
-            pol.check_can_pay(actor.user_id, exp["owner"], [a["approver"] for a in exp["approvals"]],
+            pol.check_can_pay(actor.user_id, exp["owner"], self._approver_ids(exp),
                               set(actor.roles), self.policy)
         batch_id = f"batch-{uuid.uuid4().hex[:12]}"
         total = round_money(sum((e["base_amount"] for e in exps), Decimal(0)), self.base_currency)
@@ -439,7 +515,7 @@ class ExpenseService:
             now: datetime | None = None) -> dict:
         exp = self.get(expense_id)
         states.check_transition(exp["status"], "pay")
-        pol.check_can_pay(actor.user_id, exp["owner"], [a["approver"] for a in exp["approvals"]], set(actor.roles),
+        pol.check_can_pay(actor.user_id, exp["owner"], self._approver_ids(exp), set(actor.roles),
                           self.policy)
         self.log.append("expense.paid", expense_id, actor.user_id, {"paid_date": paid_date, "reference": reference},
                         now)
@@ -498,7 +574,7 @@ class ExpenseService:
             raise states.TransitionError(f"batch {batch_id} has nothing left to pay")
         for exp in due:
             states.check_transition(exp["status"], "pay")
-            pol.check_can_pay(actor.user_id, exp["owner"], [a["approver"] for a in exp["approvals"]], set(actor.roles),
+            pol.check_can_pay(actor.user_id, exp["owner"], self._approver_ids(exp), set(actor.roles),
                               self.policy)
         for exp in due:
             self.log.append("expense.paid", exp["id"], actor.user_id,
