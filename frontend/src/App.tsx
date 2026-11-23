@@ -4,7 +4,9 @@ import { ExpenseDetail } from "./components/ExpenseDetail";
 import { ExpenseList } from "./components/ExpenseList";
 import { IdentityBar } from "./components/IdentityBar";
 import { api } from "./api";
+import { BudgetsPage } from "./components/BudgetsPage";
 import { QueuePage } from "./components/QueuePage";
+import { ReportsPage } from "./components/ReportsPage";
 import { type Identity, loadIdentity, saveIdentity } from "./identity";
 import { parseRoute } from "./route";
 import type { Config } from "./types";
@@ -45,6 +47,12 @@ export default function App() {
           <a href="#/queue" className="text-sm text-blue-700 hover:underline">
             Waiting for me
           </a>
+          <a href="#/budgets" className="text-sm text-blue-700 hover:underline">
+            Budgets
+          </a>
+          <a href="#/reports" className="text-sm text-blue-700 hover:underline">
+            Spend
+          </a>
         </nav>
         <IdentityBar identity={identity} onChange={update} />
       </header>
@@ -56,6 +64,10 @@ export default function App() {
         <CaptureView identity={identity} />
       ) : route.page === "queue" ? (
         <QueuePage identity={identity} segregation={segregation} />
+      ) : route.page === "budgets" ? (
+        <BudgetsPage identity={identity} currency={config?.base_currency ?? "USD"} />
+      ) : route.page === "reports" ? (
+        <ReportsPage identity={identity} currency={config?.base_currency ?? "USD"} />
       ) : route.page === "expense" ? (
         <ExpenseDetail id={route.id} identity={identity} segregation={segregation} />
       ) : (

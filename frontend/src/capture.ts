@@ -57,9 +57,9 @@ export function prefill(scan: Scan | null, category: CategorySuggestion | null, 
 }
 
 const DECIMAL = /^\d+(\.\d+)?$/;
-const isPositiveDecimal = (text: string) => DECIMAL.test(text) && /[1-9]/.test(text);
+export const isPositiveDecimal = (text: string) => DECIMAL.test(text) && /[1-9]/.test(text);
 
-function isRealDate(text: string): boolean {
+export function isRealDate(text: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
   const d = new Date(text + "T00:00:00Z");
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === text; // rejects 2026-02-30
