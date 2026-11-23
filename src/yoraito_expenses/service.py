@@ -15,6 +15,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from . import policy as pol
+from . import budgets as bud
 from . import states
 from .duplicates import find_duplicates
 from .events import EventLog
@@ -106,7 +107,7 @@ class ExpenseService:
         self.log = log
         self.policy = policy or Policy()
         self.base_currency = base_currency.upper()
-        self.budget_lookup = budget_lookup or (lambda expense: None)
+        self.budget_lookup = budget_lookup or self._budget_lookup
 
     # reading
     def all(self) -> dict[str, dict]:
@@ -117,6 +118,48 @@ class ExpenseService:
         if exp is None:
             raise NotFound(f"no expense {expense_id}")
         return exp
+
+    # budgets (kept as events, so every change is in the audit trail)
+    def budgets(self) -> dict[str, dict]:
+        return bud.replay_budgets(self.log.read())
+
+    def set_budget(self, actor: Actor, period: str, amount, *, category_id: str | None = None,
+                   project_id: str | None = None, department: str | None = None, budget_id: str | None = None,
+                   now: datetime | None = None) -> dict:
+        """Create a budget, or change one by passing its ``budget_id``. Finance or admin only."""
+        if pol.FINANCE not in actor.roles and pol.ADMIN not in actor.roles:
+            raise pol.PolicyError("only finance can set budgets")
+        bud.parse_period(period)
+        value = round_money(parse_amount(amount), self.base_currency)
+        if value <= 0:
+            raise ValueError("a budget must be positive")
+        budget_id = budget_id or f"budget-{uuid.uuid4().hex[:12]}"
+        self.log.append("budget.set", budget_id, actor.user_id,
+                        {"period": period, "amount": value, "currency": self.base_currency,
+                         "category_id": category_id, "project_id": project_id, "department": department}, now)
+        return self.budgets()[budget_id]
+
+    def remove_budget(self, actor: Actor, budget_id: str, now: datetime | None = None) -> None:
+        if pol.FINANCE not in actor.roles and pol.ADMIN not in actor.roles:
+            raise pol.PolicyError("only finance can remove budgets")
+        if budget_id not in self.budgets():
+            raise NotFound(f"no budget {budget_id}")
+        self.log.append("budget.removed", budget_id, actor.user_id, {}, now)
+
+    def budget_positions(self) -> list[dict]:
+        """Where every budget stands right now: committed, pending, remaining, percent and ok/warn/over."""
+        expenses = list(self.all().values())
+        return [bud.position(b, expenses, self.policy) for b in self.budgets().values()]
+
+    def _budget_lookup(self, expense: dict) -> BudgetStatus | None:
+        """The tightest budget that applies to ``expense``, counting the expense itself."""
+        expenses, best = list(self.all().values()), None
+        for budget in self.budgets().values():
+            if bud.applies(budget, expense):
+                pos = bud.position(budget, expenses, self.policy, candidate=expense)
+                if best is None or pos["pct"] > best["pct"]:
+                    best = pos
+        return BudgetStatus(best["amount"], best["committed_including_candidate"]) if best else None
 
     # capture
     def create(self, actor: Actor, amount, currency: str, vendor: str, on: date, *, category_id: str | None = None,

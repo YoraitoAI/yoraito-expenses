@@ -100,6 +100,27 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
             raise HTTPException(422, f"missing field: {exc.args[0]}") from None
         return jsonable(exp)
 
+    @app.get("/api/budgets")
+    def list_budgets():
+        return jsonable(svc.budget_positions())
+
+    @app.post("/api/budgets")
+    def set_budget(body: dict = Body(...), x_yoraito_user: str | None = Header(None),
+                   x_yoraito_roles: str | None = Header(None)):
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
+        try:
+            return jsonable(svc.set_budget(actor, body["period"], body["amount"], category_id=body.get("category_id"),
+                                           project_id=body.get("project_id"), department=body.get("department"),
+                                           budget_id=body.get("budget_id")))
+        except KeyError as exc:
+            raise HTTPException(422, f"missing field: {exc.args[0]}") from None
+
+    @app.delete("/api/budgets/{budget_id}")
+    def remove_budget(budget_id: str, x_yoraito_user: str | None = Header(None),
+                      x_yoraito_roles: str | None = Header(None)):
+        svc.remove_budget(_actor(x_yoraito_user, x_yoraito_roles), budget_id)
+        return {"removed": budget_id}
+
     @app.post("/api/receipts")
     async def upload_receipt(file: UploadFile = File(...), x_yoraito_user: str | None = Header(None),
                              x_yoraito_roles: str | None = Header(None)):
