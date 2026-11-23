@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { parseRoute } from "./route";
 
+describe("reimbursements route", () => {
+  it("opens the batches page", () => {
+    expect(parseRoute("#/reimbursements")).toEqual({ page: "reimbursements" });
+    expect(parseRoute("#/reimbursements/")).toEqual({ page: "reimbursements" });
+    expect(parseRoute("#/reimbursement")).toEqual({ page: "list" });
+  });
+});
+
 describe("parseRoute", () => {
   it("shows the list by default", () => {
     for (const hash of ["", "#", "#/", "#/other", "#/expenses", "#/expenses/"]) expect(parseRoute(hash)).toEqual({ page: "list" });
