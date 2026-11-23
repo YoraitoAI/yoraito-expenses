@@ -21,6 +21,10 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("verify", help="Check the audit trail's hash chain")
 
+    opn = sub.add_parser("open", help="Open the web interface in your browser, already signed in")
+    opn.add_argument("--port", type=int, default=8787)
+    opn.add_argument("--no-browser", action="store_true", help="print the one-time sign-in URL instead")
+
     scan = sub.add_parser("ocr", help="Read a receipt with the local OCR ensemble (suggestions only)")
     scan.add_argument("file")
     scan.add_argument("--engines", help="comma-separated, default: every installed offline engine")
@@ -39,6 +43,22 @@ def main(argv: list[str] | None = None) -> int:
         from .daemon import run
 
         run(args.host, args.port)
+        return 0
+    if args.command == "open":
+        import os
+
+        from yoraito_core import installkey
+        from yoraito_core.secretstore import KeyringSecretStore
+
+        from .webauth import open_in_browser
+
+        key = os.environ.get("YORAITO_EXPENSES_KEY") or installkey.load_or_create(KeyringSecretStore(), "expenses")
+        try:
+            url = open_in_browser(args.port, key, no_browser=args.no_browser)
+        except RuntimeError as exc:
+            print(f"error: {exc}")
+            return 1
+        print(url if args.no_browser else "Opened your browser. The sign-in link works once and expires in a minute.")
         return 0
     if args.command == "verify":
         log = EventLog(events_path())

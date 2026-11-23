@@ -18,7 +18,7 @@ from yoraito_core.mcp.values import jsonable
 from yoraito_core.secretstore import KeyringSecretStore
 from yoraito_core.storage import SnapshotStore
 
-from . import __version__, receipts, reports, snapshots
+from . import __version__, receipts, reports, snapshots, webauth
 from .capture import ScanService, review
 from .duplicates import find_duplicates
 from .events import EventLog
@@ -270,7 +270,11 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
     def install_key() -> str:
         return key or installkey.load_or_create(KeyringSecretStore(), APP_NAME)
 
-    return LocalGuard(app, port=port, install_key=install_key, open_paths=("/api/health",), open_prefixes=())  # type: ignore[return-value]
+    webauth.add_session_routes(app, install_key)
+    webauth.add_ui(app)
+    # The interface's own files are public code with no data; every /api/ call still needs the key or the cookie.
+    return LocalGuard(app, port=port, install_key=install_key,  # type: ignore[return-value]
+                      open_paths=("/api/health", "/", "/login"), open_prefixes=("/assets/",))
 
 
 def run(host: str = "127.0.0.1", port: int = 8787) -> None:

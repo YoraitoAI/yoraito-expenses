@@ -424,6 +424,17 @@ The AI can read expenses, budgets, spend totals and category suggestions, and ca
 change to a draft. A proposal does nothing until the person it is for approves it
 (`POST /api/proposals/{id}/approve`). There is no tool to submit, approve, schedule or pay anything.
 
+### Open the web interface
+
+```bash
+yoraito-expenses serve        # in one terminal
+yoraito-expenses open         # in another: opens your browser, already signed in
+```
+
+`open` asks the running daemon for a one-time login link (it works once and expires in a minute) and the browser trades
+it for a session cookie. The install key never appears in a URL or in the page's JavaScript. Use `--no-browser` to print
+the link instead.
+
 ## Yoraito Core
 
 Pin `7f1ef75`. Move path handling to `yoraito_core.paths`, storage to `yoraito_core.storage`, and file reading to `yoraito_core.files`. Keep OCR, the approval UI and the expense rules. See `yoraito-core/docs/ADOPTION.md` and `docs/GENERICITY.md`.
