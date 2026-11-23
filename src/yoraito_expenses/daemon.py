@@ -18,7 +18,7 @@ from yoraito_core.mcp.values import jsonable
 from yoraito_core.secretstore import KeyringSecretStore
 from yoraito_core.storage import SnapshotStore
 
-from . import __version__, receipts, snapshots
+from . import __version__, receipts, reports, snapshots
 from .capture import ScanService, review
 from .duplicates import find_duplicates
 from .events import EventLog
@@ -99,6 +99,15 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         except KeyError as exc:
             raise HTTPException(422, f"missing field: {exc.args[0]}") from None
         return jsonable(exp)
+
+    @app.get("/api/reports/summary")
+    def report_summary(group_by: str = "category_id", start: str | None = None, end: str | None = None,
+                       statuses: str | None = None):
+        """Exact totals in the base currency. Default: approved, scheduled and paid expenses only."""
+        wanted = tuple(s.strip() for s in statuses.split(",") if s.strip()) if statuses else reports.DEFAULT_STATUSES
+        return jsonable(reports.summarize(
+            list(svc.all().values()), group_by, statuses=wanted,
+            start=date.fromisoformat(start) if start else None, end=date.fromisoformat(end) if end else None))
 
     @app.get("/api/proposals")
     def list_proposals(status: str | None = None):
