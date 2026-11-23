@@ -17,6 +17,7 @@ from decimal import Decimal
 from . import policy as pol
 from . import budgets as bud
 from . import categories as cat
+from . import proposals as prop
 from . import states
 from .duplicates import find_duplicates
 from .events import EventLog
@@ -119,6 +120,48 @@ class ExpenseService:
         if exp is None:
             raise NotFound(f"no expense {expense_id}")
         return exp
+
+    # proposals: how an AI client asks for a change; nothing happens until the person it is for approves
+    def proposals(self, status: str | None = None) -> list[dict]:
+        found = prop.replay_proposals(self.log.read()).values()
+        return [p for p in found if status in (None, p["status"])]
+
+    def propose(self, proposed_by: str, on_behalf_of: str, action: str, payload: dict, summary: str = "",
+                now: datetime | None = None) -> dict:
+        """Record a suggestion. It changes nothing: the expense (or edit) only exists once it is approved."""
+        clean = prop.validate(action, payload)
+        pid = f"proposal-{uuid.uuid4().hex[:12]}"
+        self.log.append("proposal.created", pid, f"proposal:{proposed_by or 'api'}",
+                        {"action": action, "payload": clean, "summary": summary[:300], "on_behalf_of": on_behalf_of}, now)
+        return prop.replay_proposals(self.log.read())[pid]
+
+    def _pending(self, proposal_id: str, actor: Actor) -> dict:
+        found = prop.replay_proposals(self.log.read()).get(proposal_id)
+        if found is None:
+            raise NotFound(f"no proposal {proposal_id}")
+        if found["status"] != prop.PENDING:
+            raise states.TransitionError(f"proposal {proposal_id} is already {found['status']}")
+        if actor.user_id != found["on_behalf_of"] and pol.ADMIN not in actor.roles:
+            raise pol.PolicyError("only the person a proposal is for (or an admin) can decide it")
+        return found
+
+    def approve_proposal(self, actor: Actor, proposal_id: str, now: datetime | None = None) -> dict:
+        """Carry the proposal out, as the person it is for, then record the approval. If carrying it out fails the
+        proposal stays pending and nothing is recorded."""
+        found = self._pending(proposal_id, actor)
+        owner, data = Actor.of(found["on_behalf_of"]), dict(found["payload"])
+        if found["action"] == "create_expense":
+            expense = self.create(owner, data.pop("amount"), data.pop("currency"), data.pop("vendor"),
+                                  date.fromisoformat(str(data.pop("date"))), **data, now=now)
+        else:
+            expense = self.update(owner, data.pop("expense_id"), now=now, **data)
+        self.log.append("proposal.approved", proposal_id, actor.user_id, {"result": {"expense_id": expense["id"]}}, now)
+        return prop.replay_proposals(self.log.read())[proposal_id]
+
+    def reject_proposal(self, actor: Actor, proposal_id: str, comment: str = "", now: datetime | None = None) -> dict:
+        self._pending(proposal_id, actor)
+        self.log.append("proposal.rejected", proposal_id, actor.user_id, {"comment": comment[:300]}, now)
+        return prop.replay_proposals(self.log.read())[proposal_id]
 
     # categories and vendor rules (kept as events, like budgets)
     def categories(self) -> dict[str, dict]:
