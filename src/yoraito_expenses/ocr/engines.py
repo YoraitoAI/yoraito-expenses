@@ -108,7 +108,7 @@ class RapidOcrEngine:
 
     def available(self) -> bool:
         try:
-            import rapidocr  # noqa: F401
+            import rapidocr  # noqa: F401  (availability probe)
             return True
         except ImportError:
             return False
