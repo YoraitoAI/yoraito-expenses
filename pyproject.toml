@@ -19,6 +19,7 @@ dev = ["pytest>=8", "httpx>=0.27"]
 
 [project.scripts]
 yoraito-expenses = "yoraito_expenses.cli:main"
+yoraito-expenses-mcp = "yoraito_expenses.mcp_server:main"  # needs the mcp extra
 
 # Same layout as yoraito-dd: yoraito-core is a sibling checkout.
 [tool.uv.sources]

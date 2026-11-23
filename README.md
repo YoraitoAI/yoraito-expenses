@@ -406,3 +406,20 @@ Docker (loopback only, key from the environment):
 ```bash
 YORAITO_EXPENSES_KEY=$(python -c "import secrets;print(secrets.token_urlsafe(32))") docker compose up --build
 ```
+
+### Connect an AI client (MCP)
+
+```bash
+pip install -e .[mcp]
+yoraito-expenses serve                      # the daemon must be running
+```
+
+```json
+{ "mcpServers": { "yoraito-expenses": {
+    "command": "yoraito-expenses-mcp",
+    "env": { "YORAITO_MCP_USER": "alice" } } } }
+```
+
+The AI can read expenses, budgets, spend totals and category suggestions, and can *propose* a new draft expense or a
+change to a draft. A proposal does nothing until the person it is for approves it
+(`POST /api/proposals/{id}/approve`). There is no tool to submit, approve, schedule or pay anything.
