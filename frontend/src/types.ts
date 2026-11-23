@@ -38,6 +38,12 @@ export interface Expense {
   flags: string[];
   duplicates?: Duplicate[];
   reject_reason?: string;
+  batch_id?: string | null;
+  method?: string | null;
+  scheduled_date?: string | null;
+  paid_date?: string | null;
+  payment_reference?: string | null;
+  paid_by?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -46,6 +52,7 @@ export interface Config {
   base_currency: string;
   receipt_required_over: string;
   max_receipt_bytes: number;
+  segregation_of_duties: boolean;
 }
 export interface Category {
   category_id: string;

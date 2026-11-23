@@ -72,7 +72,8 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
     def config():
         """What the interface needs to know before it shows a form: the base currency and the receipt rules."""
         return {"base_currency": svc.base_currency, "receipt_required_over": str(svc.policy.receipt_required_over),
-                "max_receipt_bytes": receipts.MAX_BYTES}
+                "max_receipt_bytes": receipts.MAX_BYTES,
+                "segregation_of_duties": svc.policy.segregation_of_duties}
 
     @app.get("/api/expenses")
     def list_expenses(status: str | None = None):
