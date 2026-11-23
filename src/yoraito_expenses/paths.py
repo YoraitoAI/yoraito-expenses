@@ -42,3 +42,10 @@ def receipts_dir() -> Path:
     path = data_root() / "receipts"
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def scans_dir() -> Path:
+    """OCR results, one JSON file per receipt hash, so a scan survives a restart and is never redone."""
+    path = data_root() / "scans"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
