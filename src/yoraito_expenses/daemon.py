@@ -100,6 +100,51 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
             raise HTTPException(422, f"missing field: {exc.args[0]}") from None
         return jsonable(exp)
 
+    @app.get("/api/categories")
+    def list_categories():
+        return jsonable(sorted(svc.categories().values(), key=lambda c: c["category_id"]))
+
+    @app.get("/api/categories/suggest")
+    def suggest_category(vendor: str):
+        return {"vendor": vendor, "suggestion": svc.suggest_category(vendor)}
+
+    @app.post("/api/categories")
+    def set_category(body: dict = Body(...), x_yoraito_user: str | None = Header(None),
+                     x_yoraito_roles: str | None = Header(None)):
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
+        try:
+            return jsonable(svc.set_category(
+                actor, body["category_id"], body["name"], parent_id=body.get("parent_id"),
+                gl_account_code=body.get("gl_account_code"), color=body.get("color"), icon=body.get("icon"),
+                limit_amount=body.get("limit_amount")))
+        except KeyError as exc:
+            raise HTTPException(422, f"missing field: {exc.args[0]}") from None
+
+    @app.delete("/api/categories/{category_id}")
+    def remove_category(category_id: str, x_yoraito_user: str | None = Header(None),
+                        x_yoraito_roles: str | None = Header(None)):
+        svc.remove_category(_actor(x_yoraito_user, x_yoraito_roles), category_id)
+        return {"removed": category_id}
+
+    @app.get("/api/vendor-rules")
+    def list_vendor_rules():
+        return jsonable(list(svc.vendor_rules().values()))
+
+    @app.post("/api/vendor-rules")
+    def set_vendor_rule(body: dict = Body(...), x_yoraito_user: str | None = Header(None),
+                        x_yoraito_roles: str | None = Header(None)):
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
+        try:
+            return jsonable(svc.set_vendor_rule(actor, body["pattern"], body["category_id"], body.get("rule_id")))
+        except KeyError as exc:
+            raise HTTPException(422, f"missing field: {exc.args[0]}") from None
+
+    @app.delete("/api/vendor-rules/{rule_id}")
+    def remove_vendor_rule(rule_id: str, x_yoraito_user: str | None = Header(None),
+                           x_yoraito_roles: str | None = Header(None)):
+        svc.remove_vendor_rule(_actor(x_yoraito_user, x_yoraito_roles), rule_id)
+        return {"removed": rule_id}
+
     @app.get("/api/budgets")
     def list_budgets():
         return jsonable(svc.budget_positions())
@@ -137,7 +182,11 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
     def receipt_scan(sha256: str):
         if receipts.find(sha256) is None:
             raise NotFound(f"no receipt {sha256[:12]}")
-        return scans.status(sha256)
+        state = scans.status(sha256)
+        if state["status"] == "done":  # the vendor OCR read also gets a category suggestion
+            vendor = state["result"].get("suggestion", {}).get("vendor", {}).get("value")
+            state = {**state, "category_suggestion": svc.suggest_category(vendor)}
+        return state
 
     @app.get("/api/receipts/{sha256}/file")
     def receipt_file(sha256: str):

@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from datetime import date, datetime
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from . import policy as pol
 from . import budgets as bud
+from . import categories as cat
 from . import states
 from .duplicates import find_duplicates
 from .events import EventLog
@@ -119,6 +120,84 @@ class ExpenseService:
             raise NotFound(f"no expense {expense_id}")
         return exp
 
+    # categories and vendor rules (kept as events, like budgets)
+    def categories(self) -> dict[str, dict]:
+        return cat.replay_categories(self.log.read())[0]
+
+    def vendor_rules(self) -> dict[str, dict]:
+        return cat.replay_categories(self.log.read())[1]
+
+    def _require_finance(self, actor: Actor, what: str) -> None:
+        if pol.FINANCE not in actor.roles and pol.ADMIN not in actor.roles:
+            raise pol.PolicyError(f"only finance can {what}")
+
+    def _check_category(self, category_id: str | None) -> None:
+        """Once any category is defined the list is enforced; with none defined, free text is still accepted."""
+        known = self.categories()
+        if category_id and known and category_id not in known:
+            raise ValueError(f"unknown category {category_id!r}; known: {', '.join(sorted(known))}")
+
+    def _effective_policy(self) -> Policy:
+        """The policy with each category's own limit added to its per-category limits."""
+        limits = {c["category_id"]: c["limit_amount"] for c in self.categories().values() if c["limit_amount"]}
+        return replace(self.policy, category_limits={**limits, **self.policy.category_limits}) if limits else self.policy
+
+    def set_category(self, actor: Actor, category_id: str, name: str, *, parent_id: str | None = None,
+                     gl_account_code: str | None = None, color: str | None = None, icon: str | None = None,
+                     limit_amount=None, now: datetime | None = None) -> dict:
+        """Create a category, or change one by reusing its id. Finance or admin only."""
+        self._require_finance(actor, "manage categories")
+        cat.check_id(category_id)
+        if not name or not name.strip():
+            raise ValueError("a category needs a name")
+        cat.check_parent(self.categories(), category_id, parent_id)
+        limit = None
+        if limit_amount is not None:
+            limit = round_money(parse_amount(limit_amount), self.base_currency)
+            if limit <= 0:
+                raise ValueError("a category limit must be positive")
+        self.log.append("category.set", category_id, actor.user_id,
+                        {"name": name.strip(), "parent_id": parent_id, "gl_account_code": gl_account_code,
+                         "color": color, "icon": icon, "limit_amount": limit}, now)
+        return self.categories()[category_id]
+
+    def remove_category(self, actor: Actor, category_id: str, now: datetime | None = None) -> None:
+        """Refused while expenses, child categories or vendor rules still use it (nothing is silently orphaned)."""
+        self._require_finance(actor, "manage categories")
+        cats = self.categories()
+        if category_id not in cats:
+            raise NotFound(f"no category {category_id}")
+        users = [e for e in self.all().values() if e.get("category_id") == category_id and e["status"] != "void"]
+        children = [c for c in cats.values() if c["parent_id"] == category_id]
+        rules = [r for r in self.vendor_rules().values() if r["category_id"] == category_id]
+        if users or children or rules:
+            raise ValueError(f"category {category_id!r} is still used by {len(users)} expense(s), "
+                             f"{len(children)} sub-categor{'y' if len(children) == 1 else 'ies'} and "
+                             f"{len(rules)} vendor rule(s)")
+        self.log.append("category.removed", category_id, actor.user_id, {}, now)
+
+    def set_vendor_rule(self, actor: Actor, pattern: str, category_id: str, rule_id: str | None = None,
+                        now: datetime | None = None) -> dict:
+        self._require_finance(actor, "manage vendor rules")
+        if len(cat._norm(pattern)) < 3:
+            raise ValueError("a vendor pattern needs at least 3 letters or digits, or it would match everything")
+        if category_id not in self.categories():
+            raise ValueError(f"unknown category {category_id!r}")
+        rule_id = rule_id or f"rule-{uuid.uuid4().hex[:12]}"
+        self.log.append("vendor_rule.set", rule_id, actor.user_id,
+                        {"pattern": pattern.strip(), "category_id": category_id}, now)
+        return self.vendor_rules()[rule_id]
+
+    def remove_vendor_rule(self, actor: Actor, rule_id: str, now: datetime | None = None) -> None:
+        self._require_finance(actor, "manage vendor rules")
+        if rule_id not in self.vendor_rules():
+            raise NotFound(f"no vendor rule {rule_id}")
+        self.log.append("vendor_rule.removed", rule_id, actor.user_id, {}, now)
+
+    def suggest_category(self, vendor: str | None) -> dict | None:
+        cats, rules = cat.replay_categories(self.log.read())
+        return cat.suggest_category(vendor, rules, cats, list(self.all().values()))
+
     # budgets (kept as events, so every change is in the audit trail)
     def budgets(self) -> dict[str, dict]:
         return bud.replay_budgets(self.log.read())
@@ -169,6 +248,7 @@ class ExpenseService:
         """Create a draft. In another currency than the company's, the exchange rate is required and is kept
         with the expense, so later rate changes never alter it."""
         currency = currency.upper()
+        self._check_category(category_id)
         fields = self._money_fields(amount, currency, fx_rate)
         fields["splits"] = self._splits(splits, fields["amount"], currency)
         expense_id = str(uuid.uuid4())
@@ -185,6 +265,8 @@ class ExpenseService:
         allowed = {"vendor", "date", "category_id", "description", "receipt_sha256", "ocr_result", "department",
                    "project_id"}
         payload = {k: v for k, v in changes.items() if k in allowed}
+        if "category_id" in payload:
+            self._check_category(payload["category_id"])
         unknown = set(changes) - allowed - {"amount", "currency", "fx_rate", "splits"}
         if unknown:
             raise ValueError(f"cannot change: {', '.join(sorted(unknown))}")
@@ -205,7 +287,7 @@ class ExpenseService:
         budget = self.budget_lookup(exp)
         levels = pol.required_levels(exp["base_amount"], self.policy, budget)
         flags = pol.policy_flags(exp["base_amount"], exp.get("category_id"), bool(exp.get("receipt_sha256")),
-                                 self.policy, budget)
+                                 self._effective_policy(), budget)
         duplicates = find_duplicates(exp, list(self.all().values()), exclude_id=expense_id)
         flags += [f"possible duplicate of {m.expense_id[:8]}: {m.reason}" for m in duplicates]
         self.log.append("expense.submitted", expense_id, actor.user_id,
