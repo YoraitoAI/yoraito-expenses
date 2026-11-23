@@ -21,11 +21,11 @@ from yoraito_core.mcp.values import jsonable
 from yoraito_core.secretstore import KeyringSecretStore
 from yoraito_core.storage import SnapshotStore
 
-from . import __version__, evidence, export, receipts, reports, snapshots, webauth
+from . import __version__, evidence, export, notify, receipts, reports, snapshots, webauth
 from .capture import ScanService, review
 from .duplicates import find_duplicates
 from .events import EventLog
-from .paths import events_path, snapshot_root
+from .paths import data_root, events_path, snapshot_root
 from .policy import Policy, PolicyError, ROLES
 from .service import Actor, ExpenseService, NotFound
 from .states import TransitionError
@@ -59,10 +59,15 @@ def _policy_from_env() -> Policy:
     return Policy(mileage_rate=rate, mileage_unit=os.environ.get("YORAITO_MILEAGE_UNIT", "km").strip() or "km")
 
 
+def default_service() -> ExpenseService:
+    """The service over this install's event log, with the policy taken from the environment."""
+    return ExpenseService(EventLog(events_path()), _policy_from_env(),
+                          base_currency=os.environ.get("YORAITO_BASE_CURRENCY", "USD"))
+
+
 def create_app(service: ExpenseService | None = None, *, port: int | None = None, guard: bool = True,
                scans: ScanService | None = None) -> FastAPI:
-    svc = service or ExpenseService(EventLog(events_path()), _policy_from_env(),
-                                    base_currency=os.environ.get("YORAITO_BASE_CURRENCY", "USD"))
+    svc = service or default_service()
     scans = scans or ScanService()
     app = FastAPI(title="yoraito-expenses", version=__version__)
 
@@ -440,4 +445,9 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
 def run(host: str = "127.0.0.1", port: int = 8787) -> None:
     import uvicorn
 
-    uvicorn.run(create_app(port=port), host=host, port=port)
+    svc = default_service()
+    # Only when a webhook is configured; otherwise nothing is sent and no thread runs. A bad setting stops startup here.
+    notifier = notify.from_env(dict(os.environ), data_root() / "notify-state.json")
+    if notifier is not None:
+        notifier.start(lambda: (svc.log.read(), svc.all()))
+    uvicorn.run(create_app(svc, port=port), host=host, port=port)
