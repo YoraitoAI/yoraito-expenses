@@ -1,0 +1,39 @@
+import { type Identity, identityHeaders } from "./identity";
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Turn a failed response into a message a person can act on. */
+export function describeError(status: number, body: { error?: unknown; detail?: unknown } | null, fallback: string): string {
+  if (status === 401) return "You are not signed in. Run `yoraito-expenses open` to get a sign-in link.";
+  const message = body?.error ?? body?.detail;
+  return typeof message === "string" ? message : fallback;
+}
+
+export async function api<T>(path: string, identity: Identity, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(path, {
+    ...init,
+    credentials: "same-origin",
+    headers: {
+      Accept: "application/json",
+      ...(init.body ? { "Content-Type": "application/json" } : {}),
+      ...identityHeaders(identity),
+    },
+  });
+  if (!response.ok) {
+    let body = null;
+    try {
+      body = await response.json();
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(response.status, describeError(response.status, body, response.statusText || "Request failed"));
+  }
+  return response.json() as Promise<T>;
+}

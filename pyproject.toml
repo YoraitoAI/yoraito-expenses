@@ -31,6 +31,8 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/yoraito_expenses"]
+# The built web interface is git-ignored; ship it in the wheel anyway.
+artifacts = ["src/yoraito_expenses/static/**"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

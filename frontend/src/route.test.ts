@@ -1,0 +1,16 @@
+import { describe, expect, it } from "vitest";
+import { parseRoute } from "./route";
+
+describe("parseRoute", () => {
+  it("shows the list by default", () => {
+    for (const hash of ["", "#", "#/", "#/other", "#/expenses", "#/expenses/"]) expect(parseRoute(hash)).toEqual({ page: "list" });
+  });
+  it("opens an expense by id", () => {
+    expect(parseRoute("#/expenses/abc-123")).toEqual({ page: "expense", id: "abc-123" });
+    expect(parseRoute("#/expenses/a%20b")).toEqual({ page: "expense", id: "a b" });
+  });
+  it("ignores trailing path or query and survives a malformed escape", () => {
+    expect(parseRoute("#/expenses/abc?x=1")).toEqual({ page: "expense", id: "abc" });
+    expect(parseRoute("#/expenses/%E0%A4%A")).toEqual({ page: "list" });
+  });
+});
