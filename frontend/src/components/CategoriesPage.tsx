@@ -136,7 +136,7 @@ export function CategoriesPage({ identity, currency }: { identity: Identity; cur
             <label className="text-xs text-muted">Limit ({currency})<input className={`${input} tabular-nums`} inputMode="decimal" placeholder="none" value={form.limit_amount} onChange={(e) => set("limit_amount", e.target.value)} />{shown && errors.limit_amount && <span className="text-bad">{errors.limit_amount}</span>}</label>
           </div>
           <div className="mt-3 flex gap-3">
-            <button disabled={busy} className="rounded bg-action px-3 py-1.5 text-sm text-action-ink disabled:opacity-50">{editing ? "Save changes" : "Add category"}</button>
+            <button disabled={busy} className="rounded bg-action px-3.5 py-2 text-sm text-action-ink disabled:opacity-50">{editing ? "Save changes" : "Add category"}</button>
             {editing && <button type="button" className="text-sm text-muted underline" onClick={() => { setEditing(false); setForm(emptyCategoryForm()); setShown(false); }}>Cancel</button>}
           </div>
         </form>
@@ -163,14 +163,14 @@ export function CategoriesPage({ identity, currency }: { identity: Identity; cur
               {tree.map((r) => <option key={r.category.category_id} value={r.category.category_id}>{r.category.name}</option>)}
             </select>{ruleShown && ruleErrors.category_id && <span className="text-bad">{ruleErrors.category_id}</span>}
           </label>
-          <button disabled={busy} className="rounded bg-action px-3 py-1.5 text-sm text-action-ink disabled:opacity-50">Add rule</button>
+          <button disabled={busy} className="rounded bg-action px-3.5 py-2 text-sm text-action-ink disabled:opacity-50">Add rule</button>
         </form>
       )}
 
       <h3 className="mb-2 text-sm font-semibold">Try a vendor</h3>
       <form className="flex flex-wrap items-center gap-3 rounded-card border border-rule bg-surface p-4" onSubmit={(e) => { e.preventDefault(); tryVendor(); }}>
         <input className={`${input} max-w-xs`} placeholder="e.g. DELTA AIR LINES" value={vendor} onChange={(e) => setVendor(e.target.value)} aria-label="vendor to try" />
-        <button className="rounded border border-rule bg-surface px-3 py-1.5 text-sm">Suggest</button>
+        <button className="rounded border border-rule bg-surface px-3.5 py-2 text-sm">Suggest</button>
         {tried && (
           <span className="text-sm" data-testid="suggestion">
             {tried.suggestion ? <>→ <b>{nameOf(tried.suggestion.category_id)}</b> <span className="text-muted">({tried.suggestion.confidence}: {tried.suggestion.reason})</span></> : <span className="text-muted">No suggestion for “{tried.vendor}”.</span>}

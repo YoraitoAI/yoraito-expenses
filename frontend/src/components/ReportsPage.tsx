@@ -47,7 +47,7 @@ export function ReportsPage({ identity, currency }: { identity: Identity; curren
           <legend>Counting</legend>
           <div className="flex flex-wrap gap-x-3">
             {ALL_STATUSES.map((s) => (
-              <label key={s} className="flex items-center gap-1 text-sm text-ink">
+              <label key={s} className="flex min-h-[36px] items-center gap-1.5 text-sm text-ink">
                 <input type="checkbox" checked={statuses.includes(s)} onChange={() => toggle(s)} /> {s}
               </label>
             ))}

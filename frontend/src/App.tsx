@@ -49,7 +49,7 @@ export default function App() {
     <div className="min-h-screen">
       <header className="border-b border-rule bg-surface">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
-          <a href="#/" className="flex items-center gap-2 font-bold tracking-tight">
+          <a href="#/" className="flex min-h-[36px] items-center gap-2 font-bold tracking-tight">
             <span className="h-[18px] w-[18px] rounded-[5px] bg-action" aria-hidden="true" />
             Expenses
           </a>
@@ -61,7 +61,7 @@ export default function App() {
                   key={item.href}
                   href={item.href}
                   aria-current={on ? "page" : undefined}
-                  className={`rounded-lg px-2.5 py-1.5 ${on ? "bg-action-soft font-medium text-action" : "text-muted hover:bg-faint hover:text-ink"}`}
+                  className={`inline-flex min-h-[36px] items-center rounded-lg px-2.5 ${on ? "bg-action-soft font-medium text-action" : "text-muted hover:bg-faint hover:text-ink"}`}
                 >
                   {item.label}
                 </a>

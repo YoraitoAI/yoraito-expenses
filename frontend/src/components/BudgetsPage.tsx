@@ -4,6 +4,7 @@ import { formatMoney } from "../format";
 import type { Identity } from "../identity";
 import { type BudgetForm, type BudgetPosition, budgetPayload, scopeLabel, validateBudget } from "../insights";
 import { Meter } from "../ui/Meter";
+import { btnLinkDanger } from "../ui/styles";
 
 const stateText = (state: "ok" | "warn" | "over", warnAt: number, blockAt: number) =>
   ({ ok: "On track", warn: `Over ${warnAt}%: a flag is added to new expenses`, over: `At or over ${blockAt}%: new expenses need finance approval` })[state];
@@ -81,7 +82,7 @@ export function BudgetsPage({ identity, currency, warnAt = 80, blockAt = 100 }: 
                 {stateText(b.state, warnAt, blockAt)} · {formatMoney(b.remaining, currency)} remaining · {formatMoney(b.pending, currency)} pending approval
               </span>
               {canEdit && (
-                <button disabled={busy} className="text-bad hover:underline" onClick={() => send(`/api/budgets/${encodeURIComponent(b.budget_id)}`, { method: "DELETE" })}>
+                <button disabled={busy} className={btnLinkDanger} onClick={() => send(`/api/budgets/${encodeURIComponent(b.budget_id)}`, { method: "DELETE" })}>
                   Remove
                 </button>
               )}
@@ -104,7 +105,7 @@ export function BudgetsPage({ identity, currency, warnAt = 80, blockAt = 100 }: 
             <label className="text-xs text-muted">Department<input className={input} placeholder="any" value={form.department} onChange={(e) => set("department", e.target.value)} /></label>
             <label className="text-xs text-muted">Project<input className={input} placeholder="any" value={form.project_id} onChange={(e) => set("project_id", e.target.value)} /></label>
           </div>
-          <button disabled={busy} className="mt-3 rounded bg-action px-3 py-1.5 text-sm text-action-ink disabled:opacity-50">Add budget</button>
+          <button disabled={busy} className="mt-3 rounded bg-action px-3.5 py-2 text-sm text-action-ink disabled:opacity-50">Add budget</button>
         </form>
       ) : (
         <p className="mt-6 text-sm text-muted">Only finance can set or remove budgets. Add the finance role at the top to do so.</p>
