@@ -15,6 +15,7 @@ from yoraito_core.ledger import to_table
 from yoraito_core.storage import SnapshotStore
 
 from . import schemas
+from .budgets import replay_budgets
 from .service import replay
 
 
@@ -31,7 +32,13 @@ def _date(value) -> date | None:
 def project(events: list[dict], tenant_id: str) -> dict[str, list[dict]]:
     """Rows for each dataset, derived from the events."""
     rows: dict[str, list[dict]] = {name: [] for name in ("expenses", "expense_splits", "expense_approvals",
-                                                          "expense_reimbursements")}
+                                                          "expense_reimbursements", "expense_budgets")}
+    for b in replay_budgets(events).values():
+        rows["expense_budgets"].append({
+            "tenant_id": tenant_id, "budget_id": b["budget_id"], "category_id": b["category_id"],
+            "project_id": b["project_id"], "department": b["department"], "period": b["period"],
+            "amount": b["amount"], "currency": b["currency"] or "USD",
+            "source_ref": f"event-log:{b['budget_id']}#{b['seq']}"})
     for exp in replay(events).values():
         ref = f"event-log:{exp['id']}#{exp['events']}"
         rows["expenses"].append({
