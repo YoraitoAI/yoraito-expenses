@@ -14,3 +14,7 @@ packaging/vendor/
 .DS_Store
 .claude/worktrees/
 eval_data/
+
+# web interface: dependencies and the build that lands in the Python package
+frontend/node_modules/
+src/yoraito_expenses/static/

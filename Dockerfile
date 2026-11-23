@@ -1,5 +1,14 @@
 # Build with the sibling yoraito-core checkout as a named context (see docker-compose.yml):
 #   docker build --build-context core=../yoraito-core -t yoraito-expenses .
+# The web interface is built here, so the repository does not need to commit it.
+FROM node:22-slim AS ui
+WORKDIR /build/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+# vite.config.ts writes to ../src/yoraito_expenses/static, i.e. /build/src/yoraito_expenses/static
+RUN npm test && npm run build
+
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -20,6 +29,7 @@ RUN pip install --no-cache-dir /core
 
 COPY pyproject.toml README.md ./
 COPY src ./src
+COPY --from=ui /build/src/yoraito_expenses/static ./src/yoraito_expenses/static
 RUN pip install --no-cache-dir ".[ocr]"
 
 USER app

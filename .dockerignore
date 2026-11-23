@@ -6,3 +6,5 @@ __pycache__
 .claude
 tests
 .env*
+frontend/node_modules
+src/yoraito_expenses/static
