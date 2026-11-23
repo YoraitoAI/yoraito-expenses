@@ -13,7 +13,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-GROUPS = {"category_id": "category", "vendor": "vendor", "department": "department", "project_id": "project",
+GROUPS = {"category_id": "category", "gl_account": "GL account", "vendor": "vendor", "department": "department", "project_id": "project",
           "owner": "employee", "status": "status", "month": "month"}
 DEFAULT_STATUSES = ("approved", "scheduled", "paid")
 ALL_STATUSES = ("draft", "submitted", "approved", "rejected", "scheduled", "paid", "void")

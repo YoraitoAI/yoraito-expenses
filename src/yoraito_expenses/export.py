@@ -15,7 +15,7 @@ import csv
 import io
 from datetime import date
 
-COLUMNS = ("id", "date", "owner", "vendor", "description", "category", "department", "project", "status", "amount",
+COLUMNS = ("id", "date", "owner", "vendor", "description", "category", "gl_account", "department", "project", "status", "amount",
            "currency", "fx_rate", "base_amount", "base_currency", "receipt_sha256", "approved_by", "batch_id",
            "paid_date", "payment_reference", "flags")
 NUMBERS = {"amount", "fx_rate", "base_amount"}
@@ -32,7 +32,7 @@ def _row(exp: dict, category_names: dict[str, str]) -> list[str]:
     cells = {
         "id": exp["id"], "date": exp["date"], "owner": exp["owner"], "vendor": exp.get("vendor"),
         "description": exp.get("description"), "category": category_names.get(exp.get("category_id") or "", exp.get("category_id")),
-        "department": exp.get("department"), "project": exp.get("project_id"), "status": exp["status"],
+        "gl_account": exp.get("gl_account"), "department": exp.get("department"), "project": exp.get("project_id"), "status": exp["status"],
         "amount": exp["amount"], "currency": exp["currency"], "fx_rate": exp.get("fx_rate"),
         "base_amount": exp["base_amount"], "base_currency": exp["base_currency"],
         "receipt_sha256": exp.get("receipt_sha256"), "approved_by": "; ".join(a["approver"] for a in exp["approvals"]),

@@ -246,6 +246,16 @@ class ExpenseService:
     def categories(self) -> dict[str, dict]:
         return cat.replay_categories(self.log.read())[0]
 
+    def gl_account(self, category_id: str | None) -> str | None:
+        """The GL account an expense in this category books to (the category's, or its nearest parent's)."""
+        return cat.effective_gl_codes(self.categories()).get(category_id or "")
+
+    def with_gl_account(self, expenses: list[dict]) -> list[dict]:
+        """Copies of the expenses with ``gl_account`` filled in, for reports and exports. The stored expense is unchanged:
+        recoding a category recodes its history in the next report, which is what an accountant wants."""
+        codes = cat.effective_gl_codes(self.categories())
+        return [{**e, "gl_account": codes.get(e.get("category_id") or "")} for e in expenses]
+
     def vendor_rules(self) -> dict[str, dict]:
         return cat.replay_categories(self.log.read())[1]
 
@@ -273,6 +283,7 @@ class ExpenseService:
         if not name or not name.strip():
             raise ValueError("a category needs a name")
         cat.check_parent(self.categories(), category_id, parent_id)
+        gl_account_code = cat.check_gl_code(gl_account_code)
         limit = None
         if limit_amount is not None:
             limit = round_money(parse_amount(limit_amount), self.base_currency)

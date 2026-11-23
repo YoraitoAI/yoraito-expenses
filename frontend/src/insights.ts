@@ -66,6 +66,7 @@ export function barPercent(pct: string): number {
 
 export const GROUPS = [
   { key: "category_id", label: "Category" },
+  { key: "gl_account", label: "GL account" },
   { key: "vendor", label: "Vendor" },
   { key: "department", label: "Department" },
   { key: "project_id", label: "Project" },
