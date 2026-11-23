@@ -8,18 +8,20 @@ the per-install key; real per-user sign-in is a later, separate decision.
 from __future__ import annotations
 
 import os
+import tempfile
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from fastapi import Body, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
+from starlette.background import BackgroundTask
 from yoraito_core import installkey
 from yoraito_core.localapi import LocalGuard
 from yoraito_core.mcp.values import jsonable
 from yoraito_core.secretstore import KeyringSecretStore
 from yoraito_core.storage import SnapshotStore
 
-from . import __version__, export, receipts, reports, snapshots, webauth
+from . import __version__, evidence, export, receipts, reports, snapshots, webauth
 from .capture import ScanService, review
 from .duplicates import find_duplicates
 from .events import EventLog
@@ -170,6 +172,37 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         body = "﻿" + export.expenses_csv(list(svc.all().values()), names, statuses=wanted, start=lo, end=hi)
         return Response(body.encode("utf-8"), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="expenses.csv"'})
+
+    @app.get("/api/exports/evidence.zip")
+    def export_evidence(status: str | None = None, start: str | None = None, end: str | None = None,
+                        x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """A ZIP for an audit: the expenses, their receipt files, their history and a manifest of hashes.
+
+        Finance or admin only: it carries every employee's receipts, which the expense list does not.
+        """
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
+        if not actor.roles & {"finance", "admin"}:
+            raise PolicyError("only finance can export an evidence pack")
+        try:
+            lo = date.fromisoformat(start) if start else None
+            hi = date.fromisoformat(end) if end else None
+        except ValueError:
+            raise HTTPException(422, "start and end must be dates like 2026-11-30") from None
+        wanted = tuple(s.strip() for s in status.split(",") if s.strip()) if status else None
+        rows = export.select(list(svc.all().values()), statuses=wanted, start=lo, end=hi)
+        intact, broken_at = svc.log.verify()
+        names = {c["category_id"]: c.get("name") or c["category_id"] for c in svc.categories().values()}
+        # a temporary file, not memory: a year of receipts can be large. It is removed once the response is sent.
+        tmp = tempfile.NamedTemporaryFile(prefix="evidence-", suffix=".zip", delete=False)
+        try:
+            with tmp:
+                evidence.build(tmp, rows, svc.log.read(), log_intact=intact, first_break_line=broken_at,
+                               category_names=names, filters={"status": wanted, "start": start, "end": end})
+        except BaseException:
+            os.unlink(tmp.name)
+            raise
+        return FileResponse(tmp.name, media_type="application/zip", filename="evidence-pack.zip",
+                            background=BackgroundTask(os.unlink, tmp.name))
 
     @app.get("/api/proposals")
     def list_proposals(status: str | None = None):

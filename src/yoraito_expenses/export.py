@@ -42,9 +42,9 @@ def _row(exp: dict, category_names: dict[str, str]) -> list[str]:
     return [("" if cells[c] is None else str(cells[c])) if c in NUMBERS else safe_text(cells[c]) for c in COLUMNS]
 
 
-def expenses_csv(expenses: list[dict], category_names: dict[str, str] | None = None, *,
-                 statuses: tuple[str, ...] | None = None, start: date | None = None, end: date | None = None) -> str:
-    """The expenses (optionally only some statuses, dated within ``start``..``end`` inclusive) oldest first, with a header."""
+def select(expenses: list[dict], *, statuses: tuple[str, ...] | None = None, start: date | None = None,
+           end: date | None = None) -> list[dict]:
+    """The expenses with one of ``statuses`` (any, if None) dated from ``start`` to ``end`` inclusive, oldest first."""
     def day(e) -> date:
         d = e["date"]
         return d if isinstance(d, date) else date.fromisoformat(str(d)[:10])
@@ -52,7 +52,13 @@ def expenses_csv(expenses: list[dict], category_names: dict[str, str] | None = N
     rows = [e for e in expenses
             if (statuses is None or e["status"] in statuses)
             and (start is None or day(e) >= start) and (end is None or day(e) <= end)]
-    rows.sort(key=lambda e: (str(e["date"]), e["created_at"], e["id"]))
+    return sorted(rows, key=lambda e: (str(e["date"]), e["created_at"], e["id"]))
+
+
+def expenses_csv(expenses: list[dict], category_names: dict[str, str] | None = None, *,
+                 statuses: tuple[str, ...] | None = None, start: date | None = None, end: date | None = None) -> str:
+    """The selected expenses, oldest first, with a header."""
+    rows = select(expenses, statuses=statuses, start=start, end=end)
     out = io.StringIO(newline="")
     writer = csv.writer(out, lineterminator="\r\n")
     writer.writerow(COLUMNS)
