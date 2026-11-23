@@ -54,8 +54,10 @@ def _need_user(client: DaemonClient) -> None:
         raise ValueError("Set YORAITO_MCP_USER to the user these proposals are for (an ordinary employee id).")
 
 
-def _proposal_summary(action: str, payload: dict, summary: str) -> str:
-    return (summary or f"{action}: " + ", ".join(f"{k}={v}" for k, v in payload.items()))[:300]
+def _note(summary: str | None) -> str:
+    """The AI's own note on a proposal. Empty when it gave none: the proposal's fields already say what it would do,
+    and repeating them as a "note" only adds noise for the person reviewing it."""
+    return (summary or "").strip()[:300]
 
 
 def add_tools(server, audit: ToolAudit, client: DaemonClient) -> list[str]:
@@ -125,7 +127,7 @@ def add_tools(server, audit: ToolAudit, client: DaemonClient) -> list[str]:
                                      "category_id": category_id, "description": description, "department": department,
                                      "project_id": project_id, "fx_rate": fx_rate}.items() if v is not None}
         return client.post("/api/proposals", {"action": "create_expense", "payload": payload, "proposed_by": "mcp",
-                                              "summary": _proposal_summary("create_expense", payload, summary or "")})
+                                              "summary": _note(summary)})
 
     @tool("propose_update_draft", propose)
     def propose_update_draft(expense_id: str, category_id: str | None = None, vendor: str | None = None,
@@ -137,7 +139,7 @@ def add_tools(server, audit: ToolAudit, client: DaemonClient) -> list[str]:
                                      "description": description, "department": department,
                                      "project_id": project_id}.items() if v is not None}
         return client.post("/api/proposals", {"action": "update_draft", "payload": payload, "proposed_by": "mcp",
-                                              "summary": _proposal_summary("update_draft", payload, summary or "")})
+                                              "summary": _note(summary)})
 
     return names
 

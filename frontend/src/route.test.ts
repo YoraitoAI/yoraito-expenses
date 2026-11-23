@@ -25,6 +25,11 @@ describe("parseRoute", () => {
     expect(parseRoute("#/categories/")).toEqual({ page: "categories" });
     expect(parseRoute("#/category")).toEqual({ page: "list" });
   });
+  it("opens the proposals inbox", () => {
+    expect(parseRoute("#/proposals")).toEqual({ page: "proposals" });
+    expect(parseRoute("#/proposals/")).toEqual({ page: "proposals" });
+    expect(parseRoute("#/proposal")).toEqual({ page: "list" });
+  });
   it("opens an expense by id", () => {
     expect(parseRoute("#/expenses/abc-123")).toEqual({ page: "expense", id: "abc-123" });
     expect(parseRoute("#/expenses/a%20b")).toEqual({ page: "expense", id: "a b" });

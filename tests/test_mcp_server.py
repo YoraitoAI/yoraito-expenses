@@ -87,6 +87,15 @@ def test_the_mcp_user_cannot_approve_even_by_calling_the_daemon_as_a_plain_emplo
     assert svc.all() == {}
 
 
+def test_a_proposal_without_a_note_has_an_empty_note_not_a_dump_of_its_fields(rig):
+    server, _, _, svc = rig
+    bare = server.tools["propose_create_expense"](**NEW)
+    assert bare["summary"] == "" and bare["payload"]["vendor"] == "Cafe Nero"  # the fields are shown separately
+    noted = server.tools["propose_create_expense"](**NEW, summary="  Coffee with the client  ")
+    assert noted["summary"] == "Coffee with the client"
+    assert len(server.tools["propose_create_expense"](**NEW, summary="x" * 500)["summary"]) == 300
+
+
 def test_update_draft_proposal_round_trip(rig):
     server, _, _, svc = rig
     eid = svc.create(ALICE, "10", "USD", "Kiosk", date(2026, 11, 1))["id"]
