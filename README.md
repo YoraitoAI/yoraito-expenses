@@ -423,3 +423,7 @@ yoraito-expenses serve                      # the daemon must be running
 The AI can read expenses, budgets, spend totals and category suggestions, and can *propose* a new draft expense or a
 change to a draft. A proposal does nothing until the person it is for approves it
 (`POST /api/proposals/{id}/approve`). There is no tool to submit, approve, schedule or pay anything.
+
+## Yoraito Core
+
+Pin `7f1ef75`. Move path handling to `yoraito_core.paths`, storage to `yoraito_core.storage`, and file reading to `yoraito_core.files`. Keep OCR, the approval UI and the expense rules. See `yoraito-core/docs/ADOPTION.md` and `docs/GENERICITY.md`.

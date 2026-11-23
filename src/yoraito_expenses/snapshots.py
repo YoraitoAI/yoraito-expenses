@@ -14,7 +14,7 @@ import pyarrow as pa
 from yoraito_core.ledger import to_table
 from yoraito_core.storage import SnapshotStore
 
-from . import schemas
+from . import schemas  # noqa: F401  (importing registers the expense datasets in yoraito_core)
 from .budgets import replay_budgets
 from .categories import replay_categories
 from .service import replay
