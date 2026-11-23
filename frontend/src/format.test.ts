@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDate, formatMoney, groupDigits } from "./format";
+import { formatDate, formatMoney, groupDigits, roleLabel } from "./format";
 
 describe("groupDigits", () => {
   it("groups thousands and keeps the fraction exactly", () => {
@@ -18,6 +18,15 @@ describe("groupDigits", () => {
   });
   it("shows anything that is not a plain decimal exactly as received", () => {
     for (const odd of ["", "abc", "1e9", "1,234", "1.2.3", "NaN"]) expect(groupDigits(odd)).toBe(odd);
+  });
+});
+
+describe("roleLabel", () => {
+  it("writes the cfo role as an acronym and the others as words", () => {
+    expect(roleLabel("cfo")).toBe("CFO");
+    expect(roleLabel("manager")).toBe("Manager");
+    expect(roleLabel("finance")).toBe("Finance");
+    expect(roleLabel("")).toBe("");
   });
 });
 

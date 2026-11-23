@@ -1,16 +1,18 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { formatDate, formatMoney } from "../format";
+import { formatDate, formatMoney, roleLabel } from "../format";
 import type { Identity } from "../identity";
 import type { Expense } from "../types";
+import { Icon } from "../ui/Icon";
+import { card, notice } from "../ui/styles";
 import { ActionPanel } from "./ActionPanel";
 import { StatusBadge } from "./StatusBadge";
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex gap-4 border-t border-slate-100 py-2 text-sm">
-      <dt className="w-32 shrink-0 text-slate-500">{label}</dt>
-      <dd className="min-w-0 break-words">{children || <span className="text-slate-400">—</span>}</dd>
+    <div className="flex gap-4 border-t border-faint py-2.5 text-sm">
+      <dt className="w-32 shrink-0 text-muted">{label}</dt>
+      <dd className="min-w-0 break-words">{children || <span className="text-muted">—</span>}</dd>
     </div>
   );
 }
@@ -34,19 +36,19 @@ export function ExpenseDetail({ id, identity, segregation }: { id: string; ident
 
   return (
     <section>
-      <a className="text-sm text-blue-700 hover:underline" href="#/">
+      <a className="text-sm text-action hover:underline" href="#/">
         ← All expenses
       </a>
-      {error && <p className="mt-4 rounded bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-      {!error && !expense && <p className="mt-4 text-sm text-slate-500">Loading…</p>}
+      {error && <p className={`mt-4 ${notice.error}`}>{error}</p>}
+      {!error && !expense && <p className="mt-4 text-sm text-muted">Loading…</p>}
       {expense && (
-        <div className="mt-3 rounded-lg bg-white p-5 shadow-sm">
+        <div className={`${card} mt-3 p-6`}>
           <div className="flex items-start justify-between gap-4">
-            <div>
-              <h2 className="text-xl font-semibold">{expense.vendor || "(no vendor)"}</h2>
-              <p className="text-2xl tabular-nums">{formatMoney(expense.amount, expense.currency)}</p>
+            <div className="min-w-0">
+              <h1 className="text-2xl font-semibold tracking-tight">{expense.vendor || "(no vendor)"}</h1>
+              <p className="mt-1 text-3xl font-semibold tabular-nums tracking-tight">{formatMoney(expense.amount, expense.currency)}</p>
               {expense.currency !== expense.base_currency && (
-                <p className="text-sm text-slate-500">
+                <p className="mt-1 text-sm text-muted tabular-nums">
                   {formatMoney(expense.base_amount, expense.base_currency)} at {expense.fx_rate}
                 </p>
               )}
@@ -55,18 +57,21 @@ export function ExpenseDetail({ id, identity, segregation }: { id: string; ident
           </div>
 
           {expense.flags.length > 0 && (
-            <ul className="mt-4 space-y-1 rounded bg-amber-50 p-3 text-sm text-amber-900">
+            <ul className="mt-5 space-y-1.5 rounded-lg bg-warn-soft p-3.5 text-sm text-warn">
               {expense.flags.map((f) => (
-                <li key={f}>⚠ {f}</li>
+                <li key={f} className="flex items-start gap-2">
+                  <Icon name="warn" className="mt-1 h-3 w-3" />
+                  <span>{f}</span>
+                </li>
               ))}
             </ul>
           )}
-          {expense.status === "rejected" && expense.reject_reason && (
-            <p className="mt-4 rounded bg-red-50 p-3 text-sm text-red-800">Rejected: {expense.reject_reason}</p>
-          )}
+          {expense.status === "rejected" && expense.reject_reason && <p className={`mt-4 ${notice.error}`}>Rejected: {expense.reject_reason}</p>}
 
-          <dl className="mt-4">
-            <Row label="Date">{formatDate(expense.date)}</Row>
+          <dl className="mt-5">
+            <Row label="Date">
+              <span className="tabular-nums">{formatDate(expense.date)}</span>
+            </Row>
             <Row label="Owner">{expense.owner}</Row>
             <Row label="Category">{expense.category_id}</Row>
             <Row label="Department">{expense.department}</Row>
@@ -74,7 +79,7 @@ export function ExpenseDetail({ id, identity, segregation }: { id: string; ident
             <Row label="Description">{expense.description}</Row>
             <Row label="Receipt">
               {expense.receipt_sha256 && (
-                <a className="text-blue-700 hover:underline" href={`/api/receipts/${expense.receipt_sha256}/file`} target="_blank" rel="noreferrer">
+                <a className="font-mono text-action hover:underline" href={`/api/receipts/${expense.receipt_sha256}/file`} target="_blank" rel="noreferrer">
                   {expense.receipt_sha256.slice(0, 12)}…
                 </a>
               )}
@@ -89,21 +94,22 @@ export function ExpenseDetail({ id, identity, segregation }: { id: string; ident
 
           <ActionPanel expense={expense} identity={identity} segregation={segregation} onDone={() => setVersion((v) => v + 1)} />
 
-          <h3 className="mt-5 mb-2 text-sm font-semibold">Approval</h3>
+          <h2 className="mb-2 mt-6 text-sm font-semibold">Approval</h2>
           {expense.levels.length === 0 ? (
-            <p className="text-sm text-slate-500">
-              {expense.status === "draft" ? "Not submitted yet." : "No approval needed (auto-approved)."}
-            </p>
+            <p className="text-sm text-muted">{expense.status === "draft" ? "Not submitted yet." : "No approval needed (auto-approved)."}</p>
           ) : (
-            <ol className="space-y-1 text-sm">
+            <ol className="space-y-1.5 text-sm">
               {expense.levels.map((role, i) => {
                 const done = expense.approvals[i];
                 return (
-                  <li key={role + i} className="flex gap-2">
-                    <span>{done ? "✓" : "○"}</span>
-                    <span className="capitalize">{role}</span>
+                  <li key={role + i} className="flex items-center gap-2">
+                    <span className={done ? "text-ok" : "text-muted"}>
+                      <Icon name={done ? "check" : "ring"} />
+                      <span className="sr-only">{done ? "approved" : "waiting"}</span>
+                    </span>
+                    <span>{roleLabel(role)}</span>
                     {done && (
-                      <span className="text-slate-500">
+                      <span className="text-muted">
                         {done.approver}, {formatDate(done.ts)}
                         {done.comment ? ` — “${done.comment}”` : ""}
                       </span>
@@ -116,14 +122,14 @@ export function ExpenseDetail({ id, identity, segregation }: { id: string; ident
 
           {expense.duplicates && expense.duplicates.length > 0 && (
             <>
-              <h3 className="mt-5 mb-2 text-sm font-semibold">Possible duplicates</h3>
+              <h2 className="mb-2 mt-6 text-sm font-semibold">Possible duplicates</h2>
               <ul className="space-y-1 text-sm">
                 {expense.duplicates.map((d) => (
                   <li key={d.expense_id}>
-                    <a className="text-blue-700 hover:underline" href={`#/expenses/${d.expense_id}`}>
+                    <a className="font-mono text-action hover:underline" href={`#/expenses/${d.expense_id}`}>
                       {d.expense_id.slice(0, 8)}
                     </a>{" "}
-                    <span className="text-slate-500">{d.reason}</span>
+                    <span className="text-muted">{d.reason}</span>
                   </li>
                 ))}
               </ul>
