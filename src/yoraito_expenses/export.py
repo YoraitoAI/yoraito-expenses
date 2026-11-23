@@ -28,8 +28,9 @@ def safe_text(value) -> str:
     return "'" + text if text.startswith(_FORMULA_STARTS) else text
 
 
-def _row(exp: dict, category_names: dict[str, str]) -> list[str]:
-    cells = {
+def _cells(exp: dict, category_names: dict[str, str]) -> dict:
+    """The raw value of every column for one expense (money still a Decimal), before any text safety."""
+    return {
         "id": exp["id"], "date": exp["date"], "owner": exp["owner"], "vendor": exp.get("vendor"),
         "description": exp.get("description"), "category": category_names.get(exp.get("category_id") or "", exp.get("category_id")),
         "gl_account": exp.get("gl_account"), "department": exp.get("department"), "project": exp.get("project_id"), "status": exp["status"],
@@ -39,6 +40,10 @@ def _row(exp: dict, category_names: dict[str, str]) -> list[str]:
         "batch_id": exp.get("batch_id"), "paid_date": exp.get("paid_date"), "payment_reference": exp.get("payment_reference"),
         "flags": "; ".join(exp["flags"]),
     }
+
+
+def _row(exp: dict, category_names: dict[str, str]) -> list[str]:
+    cells = _cells(exp, category_names)
     return [("" if cells[c] is None else str(cells[c])) if c in NUMBERS else safe_text(cells[c]) for c in COLUMNS]
 
 
@@ -64,4 +69,48 @@ def expenses_csv(expenses: list[dict], category_names: dict[str, str] | None = N
     writer.writerow(COLUMNS)
     for e in rows:
         writer.writerow(_row(e, category_names or {}))
+    return out.getvalue()
+
+
+def expenses_xlsx(expenses: list[dict], category_names: dict[str, str] | None = None, *,
+                  statuses: tuple[str, ...] | None = None, start: date | None = None, end: date | None = None) -> bytes:
+    """The same expenses as an Excel workbook: an ``Expenses`` sheet and a ``Totals`` sheet by category and GL account.
+
+    Amounts are real numeric cells (so finance can sum and pivot them), written from the exact Decimal, never a float.
+    Excel itself keeps numbers as 64-bit floats, which is exact for any amount a company will claim (to the cent, up to
+    about 10^13). Text cells get the same formula guard as the CSV: openpyxl would otherwise store a string beginning with
+    ``=`` as a live formula. Needs openpyxl (the ``excel`` extra); raises ImportError with an install hint without it.
+    """
+    from decimal import Decimal
+    from io import BytesIO
+
+    from yoraito_core.excel import WorkbookBuilder
+
+    names = category_names or {}
+    rows = select(expenses, statuses=statuses, start=start, end=end)
+    sheet_rows = []
+    totals: dict[tuple[str, str], list] = {}
+    for e in rows:
+        cells = _cells(e, names)
+        # numbers stay numbers (None stays an empty cell); everything else is text and gets the formula guard
+        sheet_rows.append({c: cells[c] if c in NUMBERS else safe_text(cells[c]) for c in COLUMNS})
+        key = (str(cells["category"] or ""), str(cells["gl_account"] or ""))
+        bucket = totals.setdefault((*key, str(e["base_currency"])), [0, Decimal(0)])
+        bucket[0] += 1
+        bucket[1] += Decimal(str(e["base_amount"]))
+    totals_rows = [{"category": safe_text(cat or "(none)"), "gl_account": safe_text(gl or "(none)"), "currency": cur,
+                    "expenses": n, "total": total}
+                   for (cat, gl, cur), (n, total) in sorted(totals.items(), key=lambda kv: (-kv[1][1], kv[0]))]
+    builder = WorkbookBuilder("Expenses")
+    builder.add_sheet("Expenses", sheet_rows, headers=list(COLUMNS))
+    builder.add_sheet("Totals", totals_rows, headers=["category", "gl_account", "currency", "expenses", "total"])
+    for sheet_name, money in (("Expenses", [c for c in COLUMNS if c in NUMBERS]), ("Totals", ["total"])):
+        sheet = builder.workbook[sheet_name]
+        headers = [cell.value for cell in sheet[1]]
+        for name in money:
+            column = headers.index(name) + 1
+            for row in sheet.iter_rows(min_row=2, min_col=column, max_col=column):
+                row[0].number_format = "0.0000" if name == "fx_rate" else "#,##0.00"
+    out = BytesIO()
+    builder.workbook.save(out)
     return out.getvalue()

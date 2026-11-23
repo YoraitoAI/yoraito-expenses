@@ -40,6 +40,9 @@ export function ExpenseList({ identity }: { identity: Identity }) {
           <a className={btn} href={exportUrl(status)} download="expenses.csv">
             Export CSV
           </a>
+          <a className={btn} href={exportUrl(status, "xlsx")} download="expenses.xlsx">
+            Export Excel
+          </a>
           {canExportEvidence(identity) && (
             <button
               className={btn}

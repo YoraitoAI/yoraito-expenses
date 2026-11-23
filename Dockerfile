@@ -30,7 +30,7 @@ RUN pip install --no-cache-dir /core
 COPY pyproject.toml README.md ./
 COPY src ./src
 COPY --from=ui /build/src/yoraito_expenses/static ./src/yoraito_expenses/static
-RUN pip install --no-cache-dir ".[ocr]"
+RUN pip install --no-cache-dir ".[ocr,excel]"
 
 USER app
 VOLUME /data
