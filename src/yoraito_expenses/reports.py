@@ -60,3 +60,39 @@ def summarize(expenses: list[dict], group_by: str, *, start: date | None = None,
     return {"group_by": group_by, "start": start, "end": end, "statuses": list(statuses),
             "base_currency": next(iter(currencies)) if len(currencies) == 1 else None, "rows": rows,
             "total": sum(totals.values(), Decimal(0)), "count": sum(counts.values())}
+
+
+ACTIVE_STATUSES = ("draft", "submitted", "approved", "scheduled")
+
+
+def overview(expenses: list[dict], budget_positions: list[dict], today: date) -> dict:
+    """The few numbers a person wants before reading the list, in the base currency, as exact ``Decimal`` sums.
+
+    * ``awaiting_approval``: submitted, not yet approved;
+    * ``approved_unpaid``: approved or scheduled, money promised but not paid;
+    * ``flagged``: expenses that are still active (draft, submitted, approved or scheduled) and carry a policy flag;
+      a paid, rejected or void expense no longer needs a look;
+    * ``budget``: the most used budget whose period covers ``today`` (``None`` when no budget covers it).
+    """
+    from .budgets import parse_period
+
+    def total(rows: list[dict]) -> Decimal:
+        return sum((Decimal(str(e["base_amount"])) for e in rows), Decimal(0))
+
+    awaiting = [e for e in expenses if e["status"] == "submitted"]
+    unpaid = [e for e in expenses if e["status"] in ("approved", "scheduled")]
+    flagged = [e for e in expenses if e["status"] in ACTIVE_STATUSES and e.get("flags")]
+    covering = []
+    for position in budget_positions:
+        start, end = parse_period(position["period"])
+        if start <= today <= end:
+            covering.append(position)
+    tightest = max(covering, key=lambda p: Decimal(str(p["pct"])), default=None)
+    currencies = {e["base_currency"] for e in expenses}
+    return {
+        "base_currency": next(iter(currencies)) if len(currencies) == 1 else None,
+        "awaiting_approval": {"count": len(awaiting), "total": total(awaiting)},
+        "approved_unpaid": {"count": len(unpaid), "total": total(unpaid)},
+        "flagged": {"count": len(flagged)},
+        "budget": tightest,
+    }

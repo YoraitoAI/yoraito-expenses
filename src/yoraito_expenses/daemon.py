@@ -73,7 +73,15 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         """What the interface needs to know before it shows a form: the base currency and the receipt rules."""
         return {"base_currency": svc.base_currency, "receipt_required_over": str(svc.policy.receipt_required_over),
                 "max_receipt_bytes": receipts.MAX_BYTES,
-                "segregation_of_duties": svc.policy.segregation_of_duties}
+                "segregation_of_duties": svc.policy.segregation_of_duties,
+                "budget_warn_pct": str(svc.policy.budget_warn_pct), "budget_block_pct": str(svc.policy.budget_block_pct)}
+
+    @app.get("/api/summary")
+    def summary():
+        """The headline numbers for the expense list: totals awaiting approval and unpaid, flags, the current budget."""
+        out = reports.overview(list(svc.all().values()), svc.budget_positions(), date.today())
+        out["base_currency"] = out["base_currency"] or svc.base_currency
+        return jsonable(out)
 
     @app.get("/api/expenses")
     def list_expenses(status: str | None = None):

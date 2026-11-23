@@ -109,6 +109,7 @@ export function CaptureView({ identity }: { identity: Identity }) {
           <p className="mb-3 text-sm text-slate-600">Upload a receipt photo or PDF. It is read on this computer and never sent anywhere.</p>
           <input
             type="file"
+            className="block w-full max-w-full text-sm"
             accept="image/png,image/jpeg,image/webp,application/pdf"
             disabled={uploading || !identity.user.trim()}
             aria-label="receipt file"
