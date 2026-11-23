@@ -3,6 +3,7 @@ import { api } from "../api";
 import { formatDate, formatMoney } from "../format";
 import type { Identity } from "../identity";
 import type { Expense } from "../types";
+import { ActionPanel } from "./ActionPanel";
 import { StatusBadge } from "./StatusBadge";
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
@@ -14,8 +15,9 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-export function ExpenseDetail({ id, identity }: { id: string; identity: Identity }) {
+export function ExpenseDetail({ id, identity, segregation }: { id: string; identity: Identity; segregation: boolean }) {
   const [expense, setExpense] = useState<Expense | null>(null);
+  const [version, setVersion] = useState(0); // bumped after an action, to reload the expense
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -28,7 +30,7 @@ export function ExpenseDetail({ id, identity }: { id: string; identity: Identity
     return () => {
       current = false;
     };
-  }, [id, identity.user]);
+  }, [id, identity.user, version]);
 
   return (
     <section>
@@ -77,7 +79,15 @@ export function ExpenseDetail({ id, identity }: { id: string; identity: Identity
                 </a>
               )}
             </Row>
+            {expense.method && (
+              <Row label="Reimbursement">
+                {expense.method} · scheduled {formatDate(expense.scheduled_date)}
+                {expense.paid_date && ` · paid ${formatDate(expense.paid_date)}${expense.payment_reference ? ` (${expense.payment_reference})` : ""}`}
+              </Row>
+            )}
           </dl>
+
+          <ActionPanel expense={expense} identity={identity} segregation={segregation} onDone={() => setVersion((v) => v + 1)} />
 
           <h3 className="mt-5 mb-2 text-sm font-semibold">Approval</h3>
           {expense.levels.length === 0 ? (

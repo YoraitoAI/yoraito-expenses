@@ -10,6 +10,16 @@ describe("parseRoute", () => {
     expect(parseRoute("#/new/")).toEqual({ page: "new" });
     expect(parseRoute("#/newer")).toEqual({ page: "list" });
   });
+  it("opens the approvals queue", () => {
+    expect(parseRoute("#/queue")).toEqual({ page: "queue" });
+    expect(parseRoute("#/queue/")).toEqual({ page: "queue" });
+    expect(parseRoute("#/queues")).toEqual({ page: "list" });
+  });
+  it("opens budgets and reports", () => {
+    expect(parseRoute("#/budgets")).toEqual({ page: "budgets" });
+    expect(parseRoute("#/reports/")).toEqual({ page: "reports" });
+    expect(parseRoute("#/report")).toEqual({ page: "list" });
+  });
   it("opens an expense by id", () => {
     expect(parseRoute("#/expenses/abc-123")).toEqual({ page: "expense", id: "abc-123" });
     expect(parseRoute("#/expenses/a%20b")).toEqual({ page: "expense", id: "a b" });

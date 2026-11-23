@@ -61,3 +61,4 @@ def test_config_tells_the_interface_the_base_currency_and_receipt_rules(svc):
     c = TestClient(create_app(svc, guard=False))
     out = c.get("/api/config").json()
     assert out["base_currency"] == "USD" and out["receipt_required_over"] == "25" and out["max_receipt_bytes"] > 0
+    assert out["segregation_of_duties"] is True

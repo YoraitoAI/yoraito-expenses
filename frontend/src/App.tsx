@@ -3,18 +3,30 @@ import { CaptureView } from "./components/CaptureView";
 import { ExpenseDetail } from "./components/ExpenseDetail";
 import { ExpenseList } from "./components/ExpenseList";
 import { IdentityBar } from "./components/IdentityBar";
+import { api } from "./api";
+import { BudgetsPage } from "./components/BudgetsPage";
+import { QueuePage } from "./components/QueuePage";
+import { ReportsPage } from "./components/ReportsPage";
 import { type Identity, loadIdentity, saveIdentity } from "./identity";
 import { parseRoute } from "./route";
+import type { Config } from "./types";
 
 export default function App() {
   const [identity, setIdentity] = useState<Identity>(() => loadIdentity());
   const [hash, setHash] = useState(window.location.hash);
+  const [config, setConfig] = useState<Config | null>(null);
 
   useEffect(() => {
     const onHash = () => setHash(window.location.hash);
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
+
+  useEffect(() => {
+    api<Config>("/api/config", identity).then(setConfig).catch(() => setConfig(null));
+  }, []);
+  // If the daemon cannot be asked, assume segregation of duties is on: the safe default, and the daemon enforces it anyway.
+  const segregation = config?.segregation_of_duties ?? true;
 
   const update = (next: Identity) => {
     setIdentity(next);
@@ -32,6 +44,15 @@ export default function App() {
           <a href="#/new" className="rounded bg-blue-700 px-3 py-1.5 text-sm text-white">
             New expense
           </a>
+          <a href="#/queue" className="text-sm text-blue-700 hover:underline">
+            Waiting for me
+          </a>
+          <a href="#/budgets" className="text-sm text-blue-700 hover:underline">
+            Budgets
+          </a>
+          <a href="#/reports" className="text-sm text-blue-700 hover:underline">
+            Spend
+          </a>
         </nav>
         <IdentityBar identity={identity} onChange={update} />
       </header>
@@ -41,8 +62,14 @@ export default function App() {
       </p>
       {route.page === "new" ? (
         <CaptureView identity={identity} />
+      ) : route.page === "queue" ? (
+        <QueuePage identity={identity} segregation={segregation} />
+      ) : route.page === "budgets" ? (
+        <BudgetsPage identity={identity} currency={config?.base_currency ?? "USD"} />
+      ) : route.page === "reports" ? (
+        <ReportsPage identity={identity} currency={config?.base_currency ?? "USD"} />
       ) : route.page === "expense" ? (
-        <ExpenseDetail id={route.id} identity={identity} />
+        <ExpenseDetail id={route.id} identity={identity} segregation={segregation} />
       ) : (
         <ExpenseList identity={identity} />
       )}
