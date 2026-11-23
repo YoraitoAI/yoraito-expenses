@@ -20,6 +20,11 @@ describe("parseRoute", () => {
     expect(parseRoute("#/reports/")).toEqual({ page: "reports" });
     expect(parseRoute("#/report")).toEqual({ page: "list" });
   });
+  it("opens categories", () => {
+    expect(parseRoute("#/categories")).toEqual({ page: "categories" });
+    expect(parseRoute("#/categories/")).toEqual({ page: "categories" });
+    expect(parseRoute("#/category")).toEqual({ page: "list" });
+  });
   it("opens an expense by id", () => {
     expect(parseRoute("#/expenses/abc-123")).toEqual({ page: "expense", id: "abc-123" });
     expect(parseRoute("#/expenses/a%20b")).toEqual({ page: "expense", id: "a b" });
