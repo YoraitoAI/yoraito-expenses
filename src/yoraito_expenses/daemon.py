@@ -245,6 +245,14 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
             raise NotFound(f"no receipt {sha256[:12]}")
         return FileResponse(found.path, media_type=found.media_type)
 
+    @app.get("/api/receipts/{sha256}/preview")
+    def receipt_preview(sha256: str):
+        """A picture of the receipt a browser can show: the image itself, or page 1 of a PDF as a PNG."""
+        shown = receipts.preview(sha256)
+        if shown is None:
+            raise NotFound(f"no receipt {sha256[:12]}")
+        return FileResponse(shown[0], media_type=shown[1])
+
     @app.post("/api/expenses/{expense_id}/{action}")
     def act(expense_id: str, action: str, body: dict = Body(default={}), x_yoraito_user: str | None = Header(None),
             x_yoraito_roles: str | None = Header(None)):

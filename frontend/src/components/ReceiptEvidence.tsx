@@ -1,7 +1,12 @@
+import { useState } from "react";
 import type { Evidence, EvidenceField } from "../evidence";
 
 interface Props {
   src: string;
+  /** The original file, offered as a link (it is what the preview was made from, and the only way to see a PDF's other pages). */
+  originalHref?: string;
+  /** Shown under the picture, but only while the picture is actually showing (not when it failed to load). */
+  caption?: React.ReactNode;
   evidence: Evidence[];
   /** The field being looked at in the form: its line on the receipt gets an outline and a label. */
   active: EvidenceField | null;
@@ -12,11 +17,23 @@ interface Props {
 const HIGHLIGHT = "#ffe97c";
 
 /** The receipt with the line each suggested field was read from highlighted on it. */
-export function ReceiptEvidence({ src, evidence, active }: Props) {
+export function ReceiptEvidence({ src, originalHref, caption, evidence, active }: Props) {
+  const [failed, setFailed] = useState(false); // e.g. a damaged PDF that cannot be drawn
   return (
     <div>
+      {failed ? (
+        <p className="rounded-lg bg-warn-soft p-3 text-sm text-warn">
+          The receipt could not be shown here
+          {originalHref && (
+            <>
+              . <a className="underline" href={originalHref} target="_blank" rel="noreferrer">Open the original file</a>
+            </>
+          )}
+          .
+        </p>
+      ) : (
       <div className="relative">
-        <img src={src} alt="The uploaded receipt" className="block w-full rounded-lg" />
+        <img src={src} alt="The uploaded receipt" className="block w-full rounded-lg" onError={() => setFailed(true)} />
         {evidence.map((e) => {
           const on = active === e.field;
           return (
@@ -37,7 +54,9 @@ export function ReceiptEvidence({ src, evidence, active }: Props) {
           );
         })}
       </div>
-      {evidence.length > 0 && (
+      )}
+      {caption && !failed && <div className="mt-2">{caption}</div>}
+      {evidence.length > 0 && !failed && (
         <div className="mt-3">
           <p className="text-xs text-muted">Highlighted lines are where each suggestion was read from.</p>
           <ul className="mt-1.5 space-y-1 text-sm">

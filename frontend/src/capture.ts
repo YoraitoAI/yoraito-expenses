@@ -15,6 +15,14 @@ export interface Decision {
 }
 export interface Scan {
   suggestion: Partial<Record<"total" | "date" | "vendor" | "currency", Decision>>;
+  /** Pages in the document (1 for an image). Only the first page of a PDF is read. */
+  pages?: number;
+}
+
+/** A warning when a PDF has more pages than were read, so nothing on them is silently ignored; null otherwise. */
+export function pageNote(pages: number | undefined): string | null {
+  if (!pages || pages <= 1) return null;
+  return `This PDF has ${pages} pages. Only page 1 was read, so check the other ${pages - 1 === 1 ? "page" : `${pages - 1} pages`} yourself for anything that belongs on this expense.`;
 }
 export interface CategorySuggestion {
   category_id: string;

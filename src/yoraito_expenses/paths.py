@@ -44,6 +44,13 @@ def receipts_dir() -> Path:
     return path
 
 
+def previews_dir() -> Path:
+    """Page 1 of PDF receipts rendered as PNG, one per receipt hash, so a PDF can be shown (and boxed) like an image."""
+    path = data_root() / "previews"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def scans_dir() -> Path:
     """OCR results, one JSON file per receipt hash, so a scan survives a restart and is never redone."""
     path = data_root() / "scans"

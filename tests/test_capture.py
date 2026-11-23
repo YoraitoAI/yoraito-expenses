@@ -80,11 +80,19 @@ def test_a_failing_scan_is_reported_not_raised(svc):
     assert state["status"] == FAILED and "engine exploded" in state["error"]
 
 
-def test_pdf_is_stored_but_says_it_cannot_be_read_yet(svc):
-    c, _ = client(svc)
+def test_a_pdf_is_scanned_like_an_image(svc):
+    seen = []
+    c, _ = client(svc, scan_fn=lambda path: seen.append(path.suffix) or SCAN)
     sha = upload(c, PDF, "r.pdf").json()["sha256"]
     state = c.get(f"/api/receipts/{sha}/scan").json()
-    assert state["status"] == FAILED and "PDF" in state["error"]
+    assert state["status"] == DONE and seen == [".pdf"]  # the scanner is handed the PDF; it renders page 1 itself
+
+
+def test_a_pdf_that_cannot_be_read_is_a_failed_scan_with_the_reason(svc):
+    c, _ = client(svc, scan_fn=lambda path: {"error": "the PDF could not be read (PdfiumError); it may be damaged or password-protected"})
+    sha = upload(c, PDF, "r.pdf").json()["sha256"]
+    state = c.get(f"/api/receipts/{sha}/scan").json()
+    assert state["status"] == FAILED and "damaged or password-protected" in state["error"]
 
 
 def test_uploading_a_non_receipt_is_a_400(svc):
