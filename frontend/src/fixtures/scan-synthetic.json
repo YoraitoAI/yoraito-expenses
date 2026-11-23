@@ -1,0 +1,409 @@
+{
+ "variant": "raw",
+ "image": {
+  "width": 1500,
+  "height": 1329
+ },
+ "engines": {
+  "tesseract": {
+   "engine": "tesseract",
+   "seconds": 0.485,
+   "error": null,
+   "lines": [
+    {
+     "text": "BLUE BOTTLE CAFE",
+     "conf": 95.61496199999999,
+     "box": [
+      70,
+      51,
+      698,
+      99
+     ]
+    },
+    {
+     "text": "12 Main Street",
+     "conf": 95.86797366666667,
+     "box": [
+      69,
+      147,
+      620,
+      197
+     ]
+    },
+    {
+     "text": "Date: 2026-11-14",
+     "conf": 94.2058485,
+     "box": [
+      68,
+      249,
+      703,
+      296
+     ]
+    },
+    {
+     "text": "Latte 4.50",
+     "conf": 96.29088200000001,
+     "box": [
+      72,
+      446,
+      903,
+      493
+     ]
+    },
+    {
+     "text": "Croissant 3.75",
+     "conf": 95.742134,
+     "box": [
+      67,
+      541,
+      900,
+      592
+     ]
+    },
+    {
+     "text": "Subtotal 8.25",
+     "conf": 95.86199149999999,
+     "box": [
+      68,
+      737,
+      900,
+      789
+     ]
+    },
+    {
+     "text": "Tax (8%) @.66",
+     "conf": 82.16559733333334,
+     "box": [
+      67,
+      834,
+      902,
+      902
+     ]
+    },
+    {
+     "text": "TOTAL 8.91",
+     "conf": 95.72274,
+     "box": [
+      67,
+      939,
+      902,
+      986
+     ]
+    },
+    {
+     "text": "Thank you",
+     "conf": 95.624474,
+     "box": [
+      67,
+      1132,
+      420,
+      1198
+     ]
+    }
+   ]
+  },
+  "rapidocr": {
+   "engine": "rapidocr",
+   "seconds": 15.391,
+   "error": null,
+   "lines": [
+    {
+     "text": "BLUE BOTTLE CAFE",
+     "conf": 99.546,
+     "box": [
+      59,
+      38,
+      708,
+      111
+     ]
+    },
+    {
+     "text": "12 Main Street",
+     "conf": 98.833,
+     "box": [
+      58,
+      135,
+      633,
+      212
+     ]
+    },
+    {
+     "text": "Date: 2026-11-14",
+     "conf": 99.303,
+     "box": [
+      55,
+      231,
+      713,
+      311
+     ]
+    },
+    {
+     "text": "Latte 4.50",
+     "conf": 99.9965,
+     "box": [
+      55,
+      431,
+      914,
+      511
+     ]
+    },
+    {
+     "text": "Croissant 3.75",
+     "conf": 99.999,
+     "box": [
+      54,
+      526,
+      912,
+      608
+     ]
+    },
+    {
+     "text": "Subtotal 8.25",
+     "conf": 99.898,
+     "box": [
+      53,
+      721,
+      913,
+      807
+     ]
+    },
+    {
+     "text": "Tax (8%) 0.66",
+     "conf": 98.4915,
+     "box": [
+      52,
+      820,
+      916,
+      914
+     ]
+    },
+    {
+     "text": "TOTAL 8.91",
+     "conf": 99.9975,
+     "box": [
+      55,
+      921,
+      913,
+      1003
+     ]
+    },
+    {
+     "text": "Thank you",
+     "conf": 99.85300000000001,
+     "box": [
+      55,
+      1115,
+      434,
+      1209
+     ]
+    }
+   ]
+  }
+ },
+ "extractions": {
+  "tesseract": {
+   "total": [
+    {
+     "value": "8.91",
+     "score": 2.0,
+     "line": 7,
+     "raw": "TOTAL 8.91",
+     "ambiguous": false
+    }
+   ],
+   "subtotal": [
+    {
+     "value": "8.25",
+     "score": 2.0,
+     "line": 5,
+     "raw": "Subtotal 8.25",
+     "ambiguous": false
+    }
+   ],
+   "tax": [
+    {
+     "value": "66",
+     "score": 2.0,
+     "line": 6,
+     "raw": "Tax (8%) @.66",
+     "ambiguous": false
+    }
+   ],
+   "service": [],
+   "discount": [],
+   "date": [
+    {
+     "value": "2026-11-14",
+     "score": 3.0,
+     "line": 2,
+     "raw": "2026-11-14",
+     "ambiguous": false
+    }
+   ],
+   "vendor": [
+    {
+     "value": "BLUE BOTTLE CAFE",
+     "score": 3.0,
+     "line": 0,
+     "raw": "BLUE BOTTLE CAFE",
+     "ambiguous": false
+    },
+    {
+     "value": "12 Main Street",
+     "score": 2.7,
+     "line": 1,
+     "raw": "12 Main Street",
+     "ambiguous": false
+    },
+    {
+     "value": "Croissant 3.75",
+     "score": 1.8,
+     "line": 4,
+     "raw": "Croissant 3.75",
+     "ambiguous": false
+    }
+   ],
+   "currency": []
+  },
+  "rapidocr": {
+   "total": [
+    {
+     "value": "8.91",
+     "score": 2.0,
+     "line": 7,
+     "raw": "TOTAL 8.91",
+     "ambiguous": false
+    }
+   ],
+   "subtotal": [
+    {
+     "value": "8.25",
+     "score": 2.0,
+     "line": 5,
+     "raw": "Subtotal 8.25",
+     "ambiguous": false
+    }
+   ],
+   "tax": [
+    {
+     "value": "0.66",
+     "score": 2.0,
+     "line": 6,
+     "raw": "Tax (8%) 0.66",
+     "ambiguous": false
+    }
+   ],
+   "service": [],
+   "discount": [],
+   "date": [
+    {
+     "value": "2026-11-14",
+     "score": 3.0,
+     "line": 2,
+     "raw": "2026-11-14",
+     "ambiguous": false
+    }
+   ],
+   "vendor": [
+    {
+     "value": "BLUE BOTTLE CAFE",
+     "score": 3.0,
+     "line": 0,
+     "raw": "BLUE BOTTLE CAFE",
+     "ambiguous": false
+    },
+    {
+     "value": "12 Main Street",
+     "score": 2.7,
+     "line": 1,
+     "raw": "12 Main Street",
+     "ambiguous": false
+    },
+    {
+     "value": "Croissant 3.75",
+     "score": 1.8,
+     "line": 4,
+     "raw": "Croissant 3.75",
+     "ambiguous": false
+    }
+   ],
+   "currency": []
+  }
+ },
+ "suggestion": {
+  "total": {
+   "value": "8.91",
+   "confidence": "high",
+   "agreed_by": [
+    "tesseract",
+    "rapidocr"
+   ],
+   "alternatives": [],
+   "checks": [
+    "balances: subtotal + tax"
+   ],
+   "note": ""
+  },
+  "subtotal": {
+   "value": "8.25",
+   "confidence": "high",
+   "agreed_by": [
+    "tesseract",
+    "rapidocr"
+   ],
+   "alternatives": [],
+   "checks": [
+    "part of the balance for the chosen total (subtotal + tax)"
+   ],
+   "note": ""
+  },
+  "tax": {
+   "value": "0.66",
+   "confidence": "high",
+   "agreed_by": [
+    "rapidocr"
+   ],
+   "alternatives": [
+    "66"
+   ],
+   "checks": [
+    "part of the balance for the chosen total (subtotal + tax)"
+   ],
+   "note": ""
+  },
+  "date": {
+   "value": "2026-11-14",
+   "confidence": "high",
+   "agreed_by": [
+    "tesseract",
+    "rapidocr"
+   ],
+   "alternatives": [],
+   "checks": [],
+   "note": ""
+  },
+  "vendor": {
+   "value": "BLUE BOTTLE CAFE",
+   "confidence": "high",
+   "agreed_by": [
+    "tesseract",
+    "rapidocr"
+   ],
+   "alternatives": [],
+   "checks": [],
+   "note": ""
+  },
+  "currency": {
+   "value": null,
+   "confidence": "low",
+   "agreed_by": [],
+   "alternatives": [],
+   "checks": [],
+   "note": "no currency found by any engine"
+  }
+ },
+ "needs_review": [
+  "currency"
+ ],
+ "error": null
+}

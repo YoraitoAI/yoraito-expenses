@@ -5,7 +5,17 @@ export const btnPrimary = "inline-flex items-center justify-center gap-2 rounded
 export const btnQuiet = "inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-muted hover:bg-faint hover:text-ink disabled:opacity-50";
 export const btnDanger = "inline-flex items-center justify-center gap-2 rounded-lg border border-rule bg-surface px-3.5 py-2 text-sm font-medium text-bad hover:bg-bad-soft disabled:cursor-not-allowed disabled:opacity-50";
 
-export const input = "w-full min-h-[38px] rounded-lg border border-rule bg-surface px-2.5 py-1.5 text-sm text-ink placeholder:text-muted";
+// The base has no colours: a field picks exactly one look (plain, suggested or edited). Two background classes on one
+// element are decided by stylesheet order, not by the order they are written, so the looks must never be stacked.
+export const inputBase = "w-full min-h-[38px] rounded-lg border px-2.5 py-1.5 text-sm placeholder:text-muted";
+export const inputPlain = "border-rule bg-surface text-ink";
+export const input = `${inputBase} ${inputPlain}`;
+/** The three looks of a form field: nothing suggested, suggested by the machine (highlighter), edited by the person. */
+export const fieldLook = {
+  plain: inputPlain,
+  suggested: "border-transparent bg-mark text-mark-ink",
+  edited: "border-action bg-surface text-ink shadow-[inset_3px_0_0_var(--action)]",
+} as const;
 export const inputAuto = "min-h-[38px] w-auto rounded-lg border border-rule bg-surface px-2.5 py-1.5 text-sm text-ink";
 export const card = "rounded-card border border-rule bg-surface";
 export const label = "text-xs text-muted";
