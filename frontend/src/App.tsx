@@ -5,6 +5,7 @@ import { ExpenseList } from "./components/ExpenseList";
 import { IdentityBar } from "./components/IdentityBar";
 import { api } from "./api";
 import { BudgetsPage } from "./components/BudgetsPage";
+import { CategoriesPage } from "./components/CategoriesPage";
 import { QueuePage } from "./components/QueuePage";
 import { ReportsPage } from "./components/ReportsPage";
 import { type Identity, loadIdentity, saveIdentity } from "./identity";
@@ -53,6 +54,9 @@ export default function App() {
           <a href="#/reports" className="text-sm text-blue-700 hover:underline">
             Spend
           </a>
+          <a href="#/categories" className="text-sm text-blue-700 hover:underline">
+            Categories
+          </a>
         </nav>
         <IdentityBar identity={identity} onChange={update} />
       </header>
@@ -68,6 +72,8 @@ export default function App() {
         <BudgetsPage identity={identity} currency={config?.base_currency ?? "USD"} />
       ) : route.page === "reports" ? (
         <ReportsPage identity={identity} currency={config?.base_currency ?? "USD"} />
+      ) : route.page === "categories" ? (
+        <CategoriesPage identity={identity} currency={config?.base_currency ?? "USD"} />
       ) : route.page === "expense" ? (
         <ExpenseDetail id={route.id} identity={identity} segregation={segregation} />
       ) : (
