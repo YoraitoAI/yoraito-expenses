@@ -21,7 +21,7 @@ from yoraito_core.mcp.values import jsonable
 from yoraito_core.secretstore import KeyringSecretStore
 from yoraito_core.storage import SnapshotStore
 
-from . import __version__, evidence, export, notify, receipts, reports, snapshots, webauth
+from . import __version__, activity, evidence, export, notify, receipts, reports, snapshots, webauth
 from .capture import ScanService, review
 from .duplicates import find_duplicates
 from .events import EventLog
@@ -245,6 +245,13 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
     def revoke_delegation(delegation_id: str, x_yoraito_user: str | None = Header(None),
                           x_yoraito_roles: str | None = Header(None)):
         return jsonable(svc.revoke_delegation(_actor(x_yoraito_user, x_yoraito_roles), delegation_id))
+
+    @app.get("/api/activity")
+    def my_activity(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """What happened that concerns the caller, newest first. Derived from the event log; nothing is stored."""
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
+        items = activity.feed(svc.log.read(), svc.all(), actor.user_id)
+        return {"items": jsonable(items), "latest_seq": items[0]["seq"] if items else 0}
 
     @app.get("/api/proposals")
     def list_proposals(status: str | None = None):

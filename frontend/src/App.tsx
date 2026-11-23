@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
+import { type ActivityFeed, loadSeen, unreadCount } from "./activity";
 import { BudgetsPage } from "./components/BudgetsPage";
+import { ActivityPage } from "./components/ActivityPage";
 import { CaptureView } from "./components/CaptureView";
 import { CategoriesPage } from "./components/CategoriesPage";
 import { DelegationsPage } from "./components/DelegationsPage";
@@ -22,6 +24,7 @@ import { btnPrimary } from "./ui/styles";
 const NAV: { label: string; href: string; pages: Route["page"][] }[] = [
   { label: "Expenses", href: "#/", pages: ["list", "expense"] },
   { label: "Waiting for me", href: "#/queue", pages: ["queue"] },
+  { label: "Activity", href: "#/activity", pages: ["activity"] },
   { label: "Proposals", href: "#/proposals", pages: ["proposals"] },
   { label: "Delegation", href: "#/delegation", pages: ["delegation"] },
   { label: "Reimbursements", href: "#/reimbursements", pages: ["reimbursements"] },
@@ -54,6 +57,15 @@ export default function App() {
   }, [identity.user, rolesKey]);
   // On every page change, and (through onDecided) right after a decision on the proposals page itself.
   useEffect(refreshWaiting, [hash, refreshWaiting]);
+  // How much has happened to this person's expenses since they last opened Activity.
+  const [unread, setUnread] = useState(0);
+  const refreshUnread = useCallback(() => {
+    if (!identity.user.trim()) return setUnread(0);
+    api<ActivityFeed>("/api/activity", identity)
+      .then((f) => setUnread(unreadCount(f.items, loadSeen(identity.user))))
+      .catch(() => setUnread(0));
+  }, [identity.user, rolesKey]);
+  useEffect(refreshUnread, [hash, refreshUnread]);
   // Authority other people have handed to this person today. It is looked up, not typed in or saved, and re-read on
   // every page change and right after a delegation is made or revoked, so "Waiting for me" matches who is covering.
   const [delegated, setDelegated] = useState<Identity["delegated"]>([]);
@@ -93,6 +105,12 @@ export default function App() {
                   className={`inline-flex min-h-[36px] items-center rounded-lg px-2.5 ${on ? "bg-action-soft font-medium text-action" : "text-muted hover:bg-faint hover:text-ink"}`}
                 >
                   {item.label}
+                  {item.href === "#/activity" && unread > 0 && (
+                    <span className="ml-1.5 rounded-full bg-mark px-1.5 text-[11px] font-semibold text-mark-ink">
+                      {unread}
+                      <span className="sr-only"> new</span>
+                    </span>
+                  )}
                   {item.href === "#/proposals" && waiting > 0 && (
                     <span className="ml-1.5 rounded-full bg-mark px-1.5 text-[11px] font-semibold text-mark-ink">
                       {waiting}
@@ -119,6 +137,8 @@ export default function App() {
           <QueuePage identity={acting} segregation={segregation} />
         ) : route.page === "proposals" ? (
           <ProposalsPage identity={acting} onDecided={refreshWaiting} />
+        ) : route.page === "activity" ? (
+          <ActivityPage identity={identity} onSeen={refreshUnread} />
         ) : route.page === "delegation" ? (
           <DelegationsPage identity={identity} onChanged={refreshDelegated} />
         ) : route.page === "mileage" ? (
