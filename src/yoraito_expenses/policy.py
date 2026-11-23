@@ -29,6 +29,8 @@ class Policy:
     budget_block_pct: Decimal = Decimal("100")  # at or over this, one more approval level
     segregation_of_duties: bool = True  # turn off only for single-person installs
     category_limits: dict[str, Decimal] = field(default_factory=dict)
+    mileage_rate: Decimal = Decimal("0")  # base currency per mileage_unit; 0 means mileage claims are not set up
+    mileage_unit: str = "km"
 
 
 @dataclass(frozen=True)

@@ -6,6 +6,7 @@ import { CategoriesPage } from "./components/CategoriesPage";
 import { ExpenseDetail } from "./components/ExpenseDetail";
 import { ExpenseList } from "./components/ExpenseList";
 import { IdentityMenu } from "./components/IdentityMenu";
+import { MileagePage } from "./components/MileagePage";
 import { ProposalsPage } from "./components/ProposalsPage";
 import { QueuePage } from "./components/QueuePage";
 import { ReimbursementsPage } from "./components/ReimbursementsPage";
@@ -105,6 +106,8 @@ export default function App() {
           <QueuePage identity={identity} segregation={segregation} />
         ) : route.page === "proposals" ? (
           <ProposalsPage identity={identity} onDecided={refreshWaiting} />
+        ) : route.page === "mileage" ? (
+          <MileagePage identity={identity} />
         ) : route.page === "reimbursements" ? (
           <ReimbursementsPage identity={identity} segregation={segregation} />
         ) : route.page === "budgets" ? (
