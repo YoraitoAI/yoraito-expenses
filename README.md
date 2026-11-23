@@ -447,6 +447,12 @@ What is sent, and what is done with the answer:
 - Every use is recorded in the audit log (who, which provider and model, whether it was local, how much text, which fields
   came back) but never the receipt text or the reply.
 
+**In Docker**, a model on the host computer is not loopback to the container, so `local` refuses it (with a message saying
+so). The two ways to use one: run the model server inside the same container, or set `YORAITO_EXPENSES_AI=cloud` with
+`YORAITO_EXPENSES_LLM_BASE_URL=http://host.docker.internal:11434`. The text still goes only to your own machine, but the
+daemon cannot know that, so the interface says "cloud provider" (it errs toward telling people more, not less). Checked in
+the real image against a host Ollama.
+
 **Measure your model before you rely on it.** `yoraito-expenses ai-eval dataset.parquet` runs the real OCR and your
 configured model on the labelled CORD receipts and reports total accuracy, rescues and disagreements. On 95 labelled
 receipts, `qwen2.5:3b` on a laptop CPU (about 1.5 s a call) read the total correctly on 66% of receipts (80% of those it
