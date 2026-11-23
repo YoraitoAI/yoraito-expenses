@@ -1,5 +1,5 @@
 // Shapes returned by the daemon. Money fields are exact decimal strings, never numbers.
-
+import type { BudgetPosition } from "./insights";
 export type Status = "draft" | "submitted" | "approved" | "rejected" | "scheduled" | "paid" | "void";
 export const STATUSES: Status[] = ["draft", "submitted", "approved", "rejected", "scheduled", "paid", "void"];
 
@@ -53,6 +53,8 @@ export interface Config {
   receipt_required_over: string;
   max_receipt_bytes: number;
   segregation_of_duties: boolean;
+  budget_warn_pct: string;
+  budget_block_pct: string;
 }
 export interface Category {
   category_id: string;
@@ -64,4 +66,12 @@ export interface UploadResult {
   already_stored: boolean;
   scan_status: string;
   duplicates: Duplicate[];
+}
+
+export interface Summary {
+  base_currency: string;
+  awaiting_approval: { count: number; total: string };
+  approved_unpaid: { count: number; total: string };
+  flagged: { count: number };
+  budget: BudgetPosition | null;
 }

@@ -5,6 +5,7 @@ import type { Identity } from "../identity";
 import { type Expense, STATUSES } from "../types";
 import { card, inputAuto, notice, th } from "../ui/styles";
 import { FlagCount, StatusBadge } from "./StatusBadge";
+import { SummaryStrip } from "./SummaryStrip";
 
 export function ExpenseList({ identity }: { identity: Identity }) {
   const [status, setStatus] = useState("");
@@ -34,6 +35,7 @@ export function ExpenseList({ identity }: { identity: Identity }) {
           ))}
         </select>
       </div>
+      <SummaryStrip identity={identity} />
       {error && <p className={notice.error}>{error}</p>}
       {!error && rows === null && <p className="text-sm text-muted">Loading…</p>}
       {rows && rows.length === 0 && <p className={`${card} p-6 text-sm text-muted`}>No expenses{status ? ` that are ${status}` : " yet"}.</p>}
