@@ -58,3 +58,14 @@ def test_ensemble_is_high_confidence_and_result_is_cached(receipt, tmp_path):
 def test_no_engine_installed_reports_clearly(monkeypatch, receipt):
     monkeypatch.setattr("yoraito_expenses.ocr.pipeline.get_engines", lambda names=None: [])
     assert scan(receipt)["error"] == "no OCR engine is installed"
+
+
+def test_scan_keeps_the_size_of_the_image_the_engines_read(receipt):
+    """Line boxes are in pixels of the prepared image, so the result must say how big it was."""
+    out = scan(receipt, ["tesseract"])
+    width, height = out["image"]["width"], out["image"]["height"]
+    assert width > 0 and height > 0
+    source = Image.open(receipt)
+    assert abs(width / height - source.width / source.height) < 0.01  # resized, never stretched
+    boxes = [line["box"] for line in out["engines"]["tesseract"]["lines"]]
+    assert boxes and all(0 <= x0 < x1 <= width + 2 and 0 <= y0 < y1 <= height + 2 for x0, y0, x1, y1 in boxes)

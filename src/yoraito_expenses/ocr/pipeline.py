@@ -45,6 +45,12 @@ def run_engines(source: bytes | str | Path, engines: list[Engine], variant: str 
     return results
 
 
+def prepared_size(source: bytes | str | Path, variant: str = "raw") -> tuple[int, int]:
+    """Width and height of the image the engines read (after orientation and resizing)."""
+    raw = source if isinstance(source, bytes) else Path(source).read_bytes()
+    return prepare(load(raw), variant).size
+
+
 def analyse(results: dict[str, EngineResult], today: date | None = None) -> tuple[dict[str, Extraction], dict[str, Decision]]:
     """Extract fields from each engine's text and reconcile them. Engines that failed are left out."""
     extractions = {name: extract(r.lines, today) for name, r in results.items() if not r.error and r.lines}
@@ -59,8 +65,12 @@ def scan(source: bytes | str | Path, engine_names: list[str] | None = None, vari
         return {"engines": {}, "extractions": {}, "suggestion": {}, "error": "no OCR engine is installed"}
     results = run_engines(source, engines, variant, cache_dir)
     extractions, decisions = analyse(results, today)
+    width, height = prepared_size(source, variant)
     return {
         "variant": variant,
+        # Every line's box is in pixels of the *prepared* image (resized for the engines), so the size is kept: a
+        # viewer can then draw the boxes over the receipt at any scale.
+        "image": {"width": width, "height": height},
         "engines": {n: r.to_dict() for n, r in results.items()},
         "extractions": {n: {f: [_cand(c) for c in getattr(e, f)[:3]] for f in
                             ("total", "subtotal", "tax", "service", "discount", "date", "vendor", "currency")}

@@ -1,13 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { type CategorySuggestion, type Scan, prefill } from "../capture";
+import { type EvidenceField, type EvidenceScan, evidenceFor } from "../evidence";
 import type { Identity } from "../identity";
 import type { Category, Config, Expense, UploadResult } from "../types";
+import { card, notice } from "../ui/styles";
+import { ReceiptEvidence } from "./ReceiptEvidence";
 import { ReceiptForm } from "./ReceiptForm";
 
 interface ScanResponse {
   status: "processing" | "done" | "failed" | "unknown";
-  result?: Scan;
+  result?: Scan & EvidenceScan;
   error?: string;
   category_suggestion?: CategorySuggestion | null;
 }
@@ -52,6 +55,7 @@ export function CaptureView({ identity }: { identity: Identity }) {
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [active, setActive] = useState<EvidenceField | null>(null);
   const scan = useScan(upload?.sha256 ?? null, identity);
 
   useEffect(() => {
@@ -92,21 +96,23 @@ export function CaptureView({ identity }: { identity: Identity }) {
   const reading = upload !== null && (scan === null || scan.status === "processing" || scan.status === "unknown");
   const ready = config !== null && (manual || (upload !== null && !reading));
   const isImage = upload?.media_type.startsWith("image/");
+  const evidence = useMemo(() => (scan?.status === "done" ? evidenceFor(scan.result) : []), [scan]);
 
   return (
     <section>
-      <a className="text-sm text-blue-700 hover:underline" href="#/">
+      <a className="text-sm text-action hover:underline" href="#/">
         ← All expenses
       </a>
-      <h2 className="mt-3 mb-4 text-lg font-semibold">New expense</h2>
-      {!identity.user.trim() && (
-        <p className="mb-4 rounded bg-amber-50 p-3 text-sm text-amber-900">Enter your user id at the top before you add an expense.</p>
-      )}
-      {error && <p className="mb-4 rounded bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+      <h1 className="mb-1 mt-3 text-2xl font-semibold tracking-tight">New expense</h1>
+      <p className="mb-5 text-sm text-muted">
+        Upload a receipt and the fields fill in from it. Anything highlighted was suggested by the machine and is not yours until you confirm or change it.
+      </p>
+      {!identity.user.trim() && <p className={`mb-4 ${notice.warn}`}>Set who you are acting as (top right) before you add an expense.</p>}
+      {error && <p className={`mb-4 ${notice.error}`}>{error}</p>}
 
       {!upload && !manual && (
-        <div className="rounded-lg border-2 border-dashed border-slate-300 bg-white p-8 text-center">
-          <p className="mb-3 text-sm text-slate-600">Upload a receipt photo or PDF. It is read on this computer and never sent anywhere.</p>
+        <div className={`${card} border-dashed p-8 text-center`}>
+          <p className="mb-4 text-sm text-muted">Upload a receipt photo or PDF. It is read on this computer and never sent anywhere.</p>
           <input
             type="file"
             className="block w-full max-w-full text-sm"
@@ -115,9 +121,9 @@ export function CaptureView({ identity }: { identity: Identity }) {
             aria-label="receipt file"
             onChange={(e) => e.target.files?.[0] && send(e.target.files[0])}
           />
-          {uploading && <p className="mt-3 text-sm text-slate-500">Uploading…</p>}
-          <p className="mt-4 text-sm">
-            <button className="text-blue-700 underline" onClick={() => setManual(true)}>
+          {uploading && <p className="mt-3 text-sm text-muted">Uploading…</p>}
+          <p className="mt-5 text-sm">
+            <button className="text-action underline" onClick={() => setManual(true)}>
               Enter it without a receipt
             </button>
           </p>
@@ -125,12 +131,12 @@ export function CaptureView({ identity }: { identity: Identity }) {
       )}
 
       {upload && upload.duplicates.length > 0 && (
-        <div className="mb-4 rounded bg-amber-50 p-3 text-sm text-amber-900">
+        <div className={`mb-4 ${notice.warn}`}>
           This exact receipt is already attached to{" "}
           {upload.duplicates.map((d, i) => (
             <span key={d.expense_id}>
               {i > 0 && ", "}
-              <a className="text-blue-700 underline" href={`#/expenses/${d.expense_id}`}>
+              <a className="underline" href={`#/expenses/${d.expense_id}`}>
                 expense {d.expense_id.slice(0, 8)}
               </a>
             </span>
@@ -138,32 +144,26 @@ export function CaptureView({ identity }: { identity: Identity }) {
           . Check you are not claiming it twice.
         </div>
       )}
-      {reading && <p className="rounded bg-white p-4 text-sm text-slate-600 shadow-sm">Reading the receipt… this can take several seconds.</p>}
+      {reading && <p className={`${card} p-4 text-sm text-muted`}>Reading the receipt… this can take several seconds.</p>}
       {scan?.status === "failed" && (
-        <p className="mb-4 rounded bg-amber-50 p-3 text-sm text-amber-900">
-          The receipt could not be read automatically ({scan.error}). Enter the details by hand; the receipt stays attached.
-        </p>
+        <p className={`mb-4 ${notice.warn}`}>The receipt could not be read automatically ({scan.error}). Enter the details by hand; the receipt stays attached.</p>
       )}
-      {scan?.status === "done" && (
-        <p className="mb-4 rounded bg-slate-100 p-3 text-xs text-slate-600">
-          These are suggestions. Check every field against the receipt: a "high" reading is usually, not always, right.
-        </p>
-      )}
+      {scan?.status === "done" && <p className={`mb-4 ${notice.info}`}>Check every field against the receipt: a "high" reading is usually, not always, right.</p>}
 
       {ready && config && (
         <div className="grid gap-6 md:grid-cols-2">
           {upload && (
-            <div className="rounded-lg bg-white p-3 shadow-sm">
+            <div className={`${card} h-fit p-3`}>
               {isImage ? (
-                <img src={`/api/receipts/${upload.sha256}/file`} alt="the uploaded receipt" className="w-full rounded" />
+                <ReceiptEvidence src={`/api/receipts/${upload.sha256}/file`} evidence={evidence} active={active} />
               ) : (
-                <a className="text-blue-700 underline" href={`/api/receipts/${upload.sha256}/file`} target="_blank" rel="noreferrer">
+                <a className="text-action underline" href={`/api/receipts/${upload.sha256}/file`} target="_blank" rel="noreferrer">
                   Open the PDF receipt
                 </a>
               )}
             </div>
           )}
-          <div className={`rounded-lg bg-white p-5 shadow-sm ${upload ? "" : "md:col-span-2"}`}>
+          <div className={`${card} p-5 ${upload ? "" : "md:col-span-2"}`}>
             <ReceiptForm
               // a new scan result must reset the form, so it is part of the key
               key={`${upload?.sha256 ?? "manual"}:${scan?.status ?? ""}`}
@@ -173,6 +173,7 @@ export function CaptureView({ identity }: { identity: Identity }) {
               receiptSha256={upload?.sha256 ?? null}
               busy={saving || !identity.user.trim()}
               onSubmit={save}
+              onFocusField={setActive}
             />
           </div>
         </div>

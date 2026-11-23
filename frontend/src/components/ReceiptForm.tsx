@@ -1,12 +1,8 @@
 import { useMemo, useState } from "react";
 import { type Confidence, type Field, type FormValues, type Prefill, edited, toPayload, validate } from "../capture";
+import type { EvidenceField } from "../evidence";
 import type { Category } from "../types";
-
-const BADGE: Record<Confidence, string> = {
-  high: "bg-emerald-100 text-emerald-800",
-  medium: "bg-amber-100 text-amber-800",
-  low: "bg-red-100 text-red-800",
-};
+import { btn, btnPrimary, fieldLook, inputBase } from "../ui/styles";
 
 interface Props {
   prefill: Prefill;
@@ -15,9 +11,13 @@ interface Props {
   receiptSha256: string | null;
   busy: boolean;
   onSubmit: (payload: Record<string, string>, thenSubmit: boolean) => void;
+  /** Tells the receipt which field is being looked at, so its line can be outlined. */
+  onFocusField?: (field: EvidenceField | null) => void;
 }
 
-export function ReceiptForm({ prefill, baseCurrency, categories, receiptSha256, busy, onSubmit }: Props) {
+const ON_RECEIPT: Partial<Record<Field, EvidenceField>> = { vendor: "vendor", date: "date", amount: "amount" };
+
+export function ReceiptForm({ prefill, baseCurrency, categories, receiptSha256, busy, onSubmit, onFocusField }: Props) {
   const [form, setForm] = useState<FormValues>(prefill.values);
   const [shown, setShown] = useState(false); // show errors only after a first attempt
   const errors = useMemo(() => validate(form, baseCurrency), [form, baseCurrency]);
@@ -29,33 +29,43 @@ export function ReceiptForm({ prefill, baseCurrency, categories, receiptSha256, 
     if (Object.keys(errors).length === 0) onSubmit(toPayload(form, baseCurrency, receiptSha256), thenSubmit);
   };
 
+  /** A suggested field is highlighted until the person changes it; then it shows a blue edge, because it is now theirs. */
+  const state = (field: Field): "suggested" | "edited" | "plain" => {
+    if (prefill.confidence[field] === undefined) return "plain";
+    return edited(field, form[field], prefill.values) ? "edited" : "suggested";
+  };
+  const focus = (field: Field) => ({
+    onFocus: () => onFocusField?.(ON_RECEIPT[field] ?? null),
+    onBlur: () => onFocusField?.(null),
+    onMouseEnter: () => onFocusField?.(ON_RECEIPT[field] ?? null),
+    onMouseLeave: () => onFocusField?.(null),
+  });
+
   const label = (field: Field, text: string) => {
-    const confidence = prefill.confidence[field];
-    const changed = confidence !== undefined && edited(field, form[field], prefill.values);
+    const confidence: Confidence | undefined = prefill.confidence[field];
+    const s = state(field);
     return (
-      <span className="mb-1 flex flex-wrap items-center gap-2 text-sm text-slate-600">
+      <span className="mb-1 flex flex-wrap items-center gap-2 text-xs text-muted">
         {text}
-        {confidence && !changed && (
-          <span className={`rounded px-1.5 py-0.5 text-xs ${BADGE[confidence]}`}>suggested · {confidence}</span>
-        )}
-        {changed && <span className="rounded bg-sky-100 px-1.5 py-0.5 text-xs text-sky-800">edited by you</span>}
+        {s === "suggested" && <span className="rounded bg-mark px-1.5 py-px text-[11px] font-medium text-mark-ink">suggested · {confidence}</span>}
+        {s === "edited" && <span className="rounded bg-action-soft px-1.5 py-px text-[11px] font-medium text-action">edited by you</span>}
       </span>
     );
   };
-  const input = "w-full rounded border border-slate-300 px-2 py-1.5 text-sm";
-  const err = (field: Field) => shown && errors[field] && <p className="mt-1 text-xs text-red-700">{errors[field]}</p>;
-  const note = (field: Field) => prefill.notes[field] && <p className="mt-1 text-xs text-slate-500">{prefill.notes[field]}</p>;
+  const err = (field: Field) => shown && errors[field] && <p className="mt-1 text-xs text-bad">{errors[field]}</p>;
+  const note = (field: Field) => prefill.notes[field] && <p className="mt-1 text-xs text-muted">{prefill.notes[field]}</p>;
   const alternatives = (field: Field) =>
     (prefill.alternatives[field] ?? []).length > 0 && (
-      <p className="mt-1 text-xs text-slate-500">
+      <p className="mt-1 text-xs text-muted">
         Also read as:{" "}
         {prefill.alternatives[field]!.map((a) => (
-          <button key={a} type="button" className="mr-2 text-blue-700 underline" onClick={() => set(field, a)}>
+          <button key={a} type="button" className="mr-2 text-action underline" onClick={() => set(field, a)}>
             {a}
           </button>
         ))}
       </p>
     );
+  const cls = (field: Field, extra = "") => `${inputBase} ${fieldLook[state(field)]} ${extra}`;
 
   return (
     <form
@@ -65,22 +75,22 @@ export function ReceiptForm({ prefill, baseCurrency, categories, receiptSha256, 
         go(false);
       }}
     >
-      <label className="block">
+      <label className="block" {...focus("vendor")}>
         {label("vendor", "Vendor")}
-        <input className={input} value={form.vendor} onChange={(e) => set("vendor", e.target.value)} />
+        <input className={cls("vendor")} value={form.vendor} onChange={(e) => set("vendor", e.target.value)} />
         {err("vendor")}
       </label>
-      <div className="grid grid-cols-2 gap-4">
-        <label className="block">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className="block" {...focus("date")}>
           {label("date", "Date")}
-          <input className={input} placeholder="YYYY-MM-DD" value={form.date} onChange={(e) => set("date", e.target.value)} />
+          <input className={cls("date", "tabular-nums")} placeholder="YYYY-MM-DD" value={form.date} onChange={(e) => set("date", e.target.value)} />
           {note("date")}
           {err("date")}
         </label>
         <label className="block">
           {label("category_id", "Category")}
           {categories.length > 0 ? (
-            <select className={input} value={form.category_id} onChange={(e) => set("category_id", e.target.value)}>
+            <select className={cls("category_id")} value={form.category_id} onChange={(e) => set("category_id", e.target.value)}>
               <option value="">—</option>
               {categories.map((c) => (
                 <option key={c.category_id} value={c.category_id}>
@@ -89,51 +99,51 @@ export function ReceiptForm({ prefill, baseCurrency, categories, receiptSha256, 
               ))}
             </select>
           ) : (
-            <input className={input} value={form.category_id} onChange={(e) => set("category_id", e.target.value)} />
+            <input className={cls("category_id")} value={form.category_id} onChange={(e) => set("category_id", e.target.value)} />
           )}
           {note("category_id")}
         </label>
       </div>
-      <div className="grid grid-cols-2 gap-4">
-        <label className="block">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className="block" {...focus("amount")}>
           {label("amount", "Amount")}
-          <input className={`${input} tabular-nums`} inputMode="decimal" value={form.amount} onChange={(e) => set("amount", e.target.value)} />
+          <input className={cls("amount", "tabular-nums")} inputMode="decimal" value={form.amount} onChange={(e) => set("amount", e.target.value)} />
           {alternatives("amount")}
           {err("amount")}
         </label>
         <label className="block">
           {label("currency", "Currency")}
-          <input className={`${input} uppercase`} maxLength={3} value={form.currency} onChange={(e) => set("currency", e.target.value)} />
+          <input className={cls("currency", "uppercase")} maxLength={3} value={form.currency} onChange={(e) => set("currency", e.target.value)} />
           {err("currency")}
         </label>
       </div>
       {foreign && (
         <label className="block">
           {label("fx_rate", `Exchange rate (1 ${form.currency.trim().toUpperCase()} = ? ${baseCurrency})`)}
-          <input className={`${input} tabular-nums`} inputMode="decimal" value={form.fx_rate} onChange={(e) => set("fx_rate", e.target.value)} />
-          <p className="mt-1 text-xs text-slate-500">Kept with the expense, so later rate changes never alter it.</p>
+          <input className={cls("fx_rate", "tabular-nums")} inputMode="decimal" value={form.fx_rate} onChange={(e) => set("fx_rate", e.target.value)} />
+          <p className="mt-1 text-xs text-muted">Kept with the expense, so later rate changes never alter it.</p>
           {err("fx_rate")}
         </label>
       )}
       <label className="block">
         {label("description", "Description")}
-        <input className={input} value={form.description} onChange={(e) => set("description", e.target.value)} />
+        <input className={cls("description")} value={form.description} onChange={(e) => set("description", e.target.value)} />
       </label>
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid gap-4 sm:grid-cols-2">
         <label className="block">
           {label("department", "Department")}
-          <input className={input} value={form.department} onChange={(e) => set("department", e.target.value)} />
+          <input className={cls("department")} value={form.department} onChange={(e) => set("department", e.target.value)} />
         </label>
         <label className="block">
           {label("project_id", "Project")}
-          <input className={input} value={form.project_id} onChange={(e) => set("project_id", e.target.value)} />
+          <input className={cls("project_id")} value={form.project_id} onChange={(e) => set("project_id", e.target.value)} />
         </label>
       </div>
-      <div className="flex gap-3 pt-2">
-        <button type="submit" disabled={busy} className="rounded border border-slate-300 bg-white px-4 py-2 text-sm disabled:opacity-50">
+      <div className="flex flex-wrap gap-3 pt-2">
+        <button type="submit" disabled={busy} className={btn}>
           Save as draft
         </button>
-        <button type="button" disabled={busy} onClick={() => go(true)} className="rounded bg-blue-700 px-4 py-2 text-sm text-white disabled:opacity-50">
+        <button type="button" disabled={busy} onClick={() => go(true)} className={btnPrimary}>
           Save and submit for approval
         </button>
       </div>
