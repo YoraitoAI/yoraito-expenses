@@ -59,10 +59,7 @@ class ScanService:
 
     def _run(self, stored: receipts.StoredReceipt) -> None:
         try:
-            if stored.extension == "pdf":
-                raise RuntimeError("PDF receipts are stored but cannot be read automatically yet; "
-                                   "enter the details by hand")
-            result = self.scan_fn(stored.path)
+            result = self.scan_fn(stored.path)  # an image, or a PDF (page 1 is rendered and read)
             if result.get("error"):
                 raise RuntimeError(result["error"])
             payload = {"status": DONE, "result": result}

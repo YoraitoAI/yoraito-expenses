@@ -84,6 +84,32 @@ def find(sha256: str, root: Path | None = None) -> StoredReceipt | None:
     return None
 
 
+def preview(sha256: str, root: Path | None = None, cache: Path | None = None) -> tuple[Path, str] | None:
+    """A file a browser can draw for this receipt, and its media type, or ``None`` if there is no such receipt.
+
+    An image is its own preview. A PDF is rendered once (page 1, the page that is read) to a PNG kept beside the
+    receipts, so the highlight boxes from OCR, which are percentages of that page, line up with what is shown.
+    Raises ``UnreadablePdf`` (a ``ValueError``) for a PDF that cannot be rendered.
+    """
+    found = find(sha256, root)
+    if found is None:
+        return None
+    if found.extension != "pdf":
+        return found.path, found.media_type
+    from .paths import previews_dir
+
+    out = (cache or previews_dir()) / f"{sha256}.png"
+    if not out.exists():
+        from .ocr.preprocess import render_pdf  # needs the 'ocr' extra, like reading the receipt does
+
+        image, _ = render_pdf(found.path.read_bytes())
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_suffix(".png.tmp")
+        image.save(tmp, "PNG")
+        tmp.replace(out)
+    return out, "image/png"
+
+
 def verify(sha256: str, root: Path | None = None) -> bool:
     """Does the stored file still hash to its name? False if it is missing or was altered."""
     found = find(sha256, root)

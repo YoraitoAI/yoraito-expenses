@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .engines import Engine, get_engines
 from .fields import Extraction, extract
-from .preprocess import load, prepare
+from .preprocess import UnreadablePdf, is_pdf, load, prepare, render_pdf
 from .reconcile import Decision, reconcile
 from .types import EngineResult
 
@@ -45,10 +45,13 @@ def run_engines(source: bytes | str | Path, engines: list[Engine], variant: str 
     return results
 
 
-def prepared_size(source: bytes | str | Path, variant: str = "raw") -> tuple[int, int]:
-    """Width and height of the image the engines read (after orientation and resizing)."""
+def prepared_info(source: bytes | str | Path, variant: str = "raw") -> tuple[int, int, int]:
+    """``(width, height, pages)``: the size of the image the engines read (after orientation and resizing), and how many
+    pages the document has (1 for an image). Reads a PDF once, so the size and the page count come from one render."""
     raw = source if isinstance(source, bytes) else Path(source).read_bytes()
-    return prepare(load(raw), variant).size
+    image, pages = render_pdf(raw) if is_pdf(raw) else (load(raw), 1)
+    width, height = prepare(image, variant).size
+    return width, height, pages
 
 
 def analyse(results: dict[str, EngineResult], today: date | None = None) -> tuple[dict[str, Extraction], dict[str, Decision]]:
@@ -63,11 +66,16 @@ def scan(source: bytes | str | Path, engine_names: list[str] | None = None, vari
     engines = get_engines(engine_names)
     if not engines:
         return {"engines": {}, "extractions": {}, "suggestion": {}, "error": "no OCR engine is installed"}
+    try:
+        width, height, pages = prepared_info(source, variant)
+    except UnreadablePdf as exc:  # a damaged or password-protected PDF is a normal failure, with a reason
+        return {"engines": {}, "extractions": {}, "suggestion": {}, "error": str(exc)}
     results = run_engines(source, engines, variant, cache_dir)
     extractions, decisions = analyse(results, today)
-    width, height = prepared_size(source, variant)
     return {
         "variant": variant,
+        # Only page 1 of a PDF is read. The count is kept so the page can say so instead of silently ignoring the rest.
+        "pages": pages,
         # Every line's box is in pixels of the *prepared* image (resized for the engines), so the size is kept: a
         # viewer can then draw the boxes over the receipt at any scale.
         "image": {"width": width, "height": height},

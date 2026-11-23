@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Scan, edited, emptyForm, prefill, toPayload, validate } from "./capture";
+import { type Scan, edited, emptyForm, pageNote, prefill, toPayload, validate } from "./capture";
 
 const SCAN: Scan = {
   suggestion: {
@@ -92,6 +92,20 @@ describe("toPayload", () => {
   });
   it("keeps large and precise amounts exactly as typed", () => {
     expect(toPayload({ ...good(), amount: "12345678901234567.8901" }, "USD", null).amount).toBe("12345678901234567.8901");
+  });
+});
+
+describe("pageNote", () => {
+  it("says nothing for an image or a single page", () => {
+    expect(pageNote(undefined)).toBeNull();
+    expect(pageNote(0)).toBeNull();
+    expect(pageNote(1)).toBeNull();
+  });
+  it("warns that the other pages were not read, with the right count", () => {
+    expect(pageNote(2)).toContain("2 pages");
+    expect(pageNote(2)).toContain("the other page yourself");
+    expect(pageNote(5)).toContain("the other 4 pages");
+    expect(pageNote(5)).toContain("Only page 1 was read");
   });
 });
 

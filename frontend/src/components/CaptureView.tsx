@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
-import { type CategorySuggestion, type Scan, prefill } from "../capture";
+import { type CategorySuggestion, type Scan, pageNote, prefill } from "../capture";
 import { type EvidenceField, type EvidenceScan, evidenceFor } from "../evidence";
 import type { Identity } from "../identity";
 import type { Category, Config, Expense, UploadResult } from "../types";
@@ -149,18 +149,29 @@ export function CaptureView({ identity }: { identity: Identity }) {
         <p className={`mb-4 ${notice.warn}`}>The receipt could not be read automatically ({scan.error}). Enter the details by hand; the receipt stays attached.</p>
       )}
       {scan?.status === "done" && <p className={`mb-4 ${notice.info}`}>Check every field against the receipt: a "high" reading is usually, not always, right.</p>}
+      {scan?.status === "done" && pageNote(scan.result?.pages) && <p className={`mb-4 ${notice.warn}`}>{pageNote(scan.result?.pages)}</p>}
 
       {ready && config && (
         <div className="grid gap-6 md:grid-cols-2">
           {upload && (
             <div className={`${card} h-fit p-3`}>
-              {isImage ? (
-                <ReceiptEvidence src={`/api/receipts/${upload.sha256}/file`} evidence={evidence} active={active} />
-              ) : (
-                <a className="text-action underline" href={`/api/receipts/${upload.sha256}/file`} target="_blank" rel="noreferrer">
-                  Open the PDF receipt
-                </a>
-              )}
+              {/* An image shows as itself; a PDF shows as page 1, the page that was read, so the highlights line up. */}
+              <ReceiptEvidence
+                src={`/api/receipts/${upload.sha256}/preview`}
+                originalHref={`/api/receipts/${upload.sha256}/file`}
+                evidence={evidence}
+                active={active}
+                caption={
+                  !isImage && (
+                    <p className="text-xs text-muted">
+                      Showing page 1.{" "}
+                      <a className="text-action underline" href={`/api/receipts/${upload.sha256}/file`} target="_blank" rel="noreferrer">
+                        Open the original PDF
+                      </a>
+                    </p>
+                  )
+                }
+              />
             </div>
           )}
           <div className={`${card} p-5 ${upload ? "" : "md:col-span-2"}`}>
