@@ -1,8 +1,9 @@
 import type { Identity } from "./identity";
 
-/** The CSV download for what the list is showing: the status filter carries over, so the file matches the screen. */
-export function exportUrl(status: string): string {
-  return status ? `/api/exports/expenses.csv?status=${encodeURIComponent(status)}` : "/api/exports/expenses.csv";
+/** The spreadsheet download for what the list is showing: the status filter carries over, so the file matches the screen. */
+export function exportUrl(status: string, format: "csv" | "xlsx" = "csv"): string {
+  const base = `/api/exports/expenses.${format}`;
+  return status ? `${base}?status=${encodeURIComponent(status)}` : base;
 }
 
 /** The evidence pack for what the list is showing. */

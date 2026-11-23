@@ -173,6 +173,23 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         return Response(body.encode("utf-8"), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="expenses.csv"'})
 
+    @app.get("/api/exports/expenses.xlsx")
+    def export_expenses_xlsx(status: str | None = None, start: str | None = None, end: str | None = None):
+        """The expenses as an Excel workbook (an Expenses sheet and totals by category and GL account)."""
+        try:
+            lo = date.fromisoformat(start) if start else None
+            hi = date.fromisoformat(end) if end else None
+        except ValueError:
+            raise HTTPException(422, "start and end must be dates like 2026-11-30") from None
+        wanted = tuple(s.strip() for s in status.split(",") if s.strip()) if status else None
+        names = {c["category_id"]: c.get("name") or c["category_id"] for c in svc.categories().values()}
+        try:
+            body = export.expenses_xlsx(svc.with_gl_account(list(svc.all().values())), names, statuses=wanted, start=lo, end=hi)
+        except ImportError as exc:
+            raise HTTPException(501, str(exc)) from None
+        return Response(body, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": 'attachment; filename="expenses.xlsx"'})
+
     @app.get("/api/exports/evidence.zip")
     def export_evidence(status: str | None = None, start: str | None = None, end: str | None = None,
                         x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):

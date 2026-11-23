@@ -6,6 +6,10 @@ describe("exportUrl", () => {
   it("exports everything when no status is chosen", () => {
     expect(exportUrl("")).toBe("/api/exports/expenses.csv");
   });
+  it("offers the same file as an Excel workbook, with the same filter", () => {
+    expect(exportUrl("", "xlsx")).toBe("/api/exports/expenses.xlsx");
+    expect(exportUrl("paid", "xlsx")).toBe("/api/exports/expenses.xlsx?status=paid");
+  });
   it("carries the status filter, escaped", () => {
     expect(exportUrl("paid")).toBe("/api/exports/expenses.csv?status=paid");
     expect(exportUrl("a&b")).toBe("/api/exports/expenses.csv?status=a%26b");
