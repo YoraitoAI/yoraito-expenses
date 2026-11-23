@@ -41,7 +41,7 @@ export function ActionPanel({ expense, identity, segregation, onDone }: Props) {
     }
   };
   const base = `/api/expenses/${encodeURIComponent(expense.id)}`;
-  const button = "rounded px-3 py-1.5 text-sm disabled:opacity-50";
+  const button = "rounded px-3.5 py-2 text-sm disabled:opacity-50";
   const plain = `${button} border border-rule bg-surface`;
 
   return (

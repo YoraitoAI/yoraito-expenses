@@ -90,7 +90,7 @@ export function QueuePage({ identity, segregation }: { identity: Identity; segre
                 <select className="rounded border border-rule px-2 py-1.5 text-sm" value={method} onChange={(e) => setMethod(e.target.value)}>{PAYMENT_METHODS.map((m) => <option key={m}>{m}</option>)}</select>
               </label>
               <label className="text-xs text-muted">Pay on<br /><input className="rounded border border-rule px-2 py-1.5 text-sm" value={date} onChange={(e) => setDate(e.target.value)} /></label>
-              <button disabled={busy || chosen.length === 0} onClick={schedule} className="rounded bg-action px-3 py-1.5 text-sm text-action-ink disabled:opacity-50">
+              <button disabled={busy || chosen.length === 0} onClick={schedule} className="rounded bg-action px-3.5 py-2 text-sm text-action-ink disabled:opacity-50">
                 Schedule {chosen.length || ""} selected as one batch
               </button>
             </div>

@@ -38,7 +38,7 @@ export function IdentityMenu({ identity, onChange }: Props) {
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((o) => !o)}
-        className="inline-flex items-center gap-2 rounded-full border border-rule bg-surface px-3 py-1.5 text-sm text-muted hover:bg-faint"
+        className="inline-flex min-h-[36px] items-center gap-2 rounded-full border border-rule bg-surface px-3.5 py-2 text-sm text-muted hover:bg-faint"
       >
         <span>Acting as</span>
         <b className={`font-medium ${named ? "text-ink" : "text-warn"}`}>{named ? identity.user.trim() : "nobody yet"}</b>

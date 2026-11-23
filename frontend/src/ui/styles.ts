@@ -10,6 +10,9 @@ export const btnDanger = "inline-flex items-center justify-center gap-2 rounded-
 export const inputBase = "w-full min-h-[38px] rounded-lg border px-2.5 py-1.5 text-sm placeholder:text-muted";
 export const inputPlain = "border-rule bg-surface text-ink";
 export const input = `${inputBase} ${inputPlain}`;
+/** Text-style controls ("Remove", "Edit"): a hit area of at least 36px, not just the width of the word. */
+export const btnLink = "inline-flex min-h-[36px] items-center rounded px-2 text-sm font-medium text-action hover:underline disabled:opacity-50";
+export const btnLinkDanger = "inline-flex min-h-[36px] items-center rounded px-2 text-sm font-medium text-bad hover:underline disabled:opacity-50";
 /** The three looks of a form field: nothing suggested, suggested by the machine (highlighter), edited by the person. */
 export const fieldLook = {
   plain: inputPlain,

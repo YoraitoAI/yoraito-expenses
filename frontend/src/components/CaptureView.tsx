@@ -115,7 +115,7 @@ export function CaptureView({ identity }: { identity: Identity }) {
           <p className="mb-4 text-sm text-muted">Upload a receipt photo or PDF. It is read on this computer and never sent anywhere.</p>
           <input
             type="file"
-            className="block w-full max-w-full text-sm"
+            className="block w-full max-w-full text-sm text-muted file:mr-3 file:min-h-[36px] file:cursor-pointer file:rounded-lg file:border-0 file:bg-action file:px-3.5 file:py-2 file:text-sm file:font-medium file:text-action-ink"
             accept="image/png,image/jpeg,image/webp,application/pdf"
             disabled={uploading || !identity.user.trim()}
             aria-label="receipt file"
@@ -123,7 +123,7 @@ export function CaptureView({ identity }: { identity: Identity }) {
           />
           {uploading && <p className="mt-3 text-sm text-muted">Uploading…</p>}
           <p className="mt-5 text-sm">
-            <button className="text-action underline" onClick={() => setManual(true)}>
+            <button className="inline-flex min-h-[36px] items-center px-2 text-action underline" onClick={() => setManual(true)}>
               Enter it without a receipt
             </button>
           </p>
