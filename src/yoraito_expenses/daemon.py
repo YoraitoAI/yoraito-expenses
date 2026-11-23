@@ -273,6 +273,26 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         actor = _actor(x_yoraito_user, x_yoraito_roles)
         return jsonable(svc.schedule(actor, body["expense_ids"], body["method"], date.fromisoformat(body["scheduled_date"])))
 
+    @app.get("/api/batches")
+    def list_batches():
+        """Reimbursement batches, newest first, with each person's payout and the batch's status."""
+        return jsonable(svc.batches())
+
+    @app.get("/api/batches/{batch_id}")
+    def get_batch(batch_id: str):
+        return jsonable(svc.batch(batch_id))
+
+    @app.post("/api/batches/{batch_id}/pay")
+    def pay_batch(batch_id: str, body: dict = Body(default={}), x_yoraito_user: str | None = Header(None),
+                  x_yoraito_roles: str | None = Header(None)):
+        """Record payment of everything in the batch still waiting for it, all or nothing."""
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
+        try:
+            paid_date = date.fromisoformat(body["paid_date"])
+        except KeyError:
+            raise HTTPException(422, "missing field: paid_date") from None
+        return jsonable(svc.pay_batch(actor, batch_id, paid_date, str(body.get("reference") or "")))
+
     @app.get("/api/audit/verify")
     def verify():
         ok, line = svc.log.verify()

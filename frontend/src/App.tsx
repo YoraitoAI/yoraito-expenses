@@ -8,6 +8,7 @@ import { ExpenseList } from "./components/ExpenseList";
 import { IdentityMenu } from "./components/IdentityMenu";
 import { ProposalsPage } from "./components/ProposalsPage";
 import { QueuePage } from "./components/QueuePage";
+import { ReimbursementsPage } from "./components/ReimbursementsPage";
 import { ReportsPage } from "./components/ReportsPage";
 import { type Identity, loadIdentity, saveIdentity } from "./identity";
 import { type Proposal, pendingFor } from "./proposals";
@@ -19,6 +20,7 @@ const NAV: { label: string; href: string; pages: Route["page"][] }[] = [
   { label: "Expenses", href: "#/", pages: ["list", "expense"] },
   { label: "Waiting for me", href: "#/queue", pages: ["queue"] },
   { label: "Proposals", href: "#/proposals", pages: ["proposals"] },
+  { label: "Reimbursements", href: "#/reimbursements", pages: ["reimbursements"] },
   { label: "Budgets", href: "#/budgets", pages: ["budgets"] },
   { label: "Spend", href: "#/reports", pages: ["reports"] },
   { label: "Categories", href: "#/categories", pages: ["categories"] },
@@ -103,6 +105,8 @@ export default function App() {
           <QueuePage identity={identity} segregation={segregation} />
         ) : route.page === "proposals" ? (
           <ProposalsPage identity={identity} onDecided={refreshWaiting} />
+        ) : route.page === "reimbursements" ? (
+          <ReimbursementsPage identity={identity} segregation={segregation} />
         ) : route.page === "budgets" ? (
           <BudgetsPage identity={identity} currency={currency} warnAt={Number(config?.budget_warn_pct) || 80} blockAt={Number(config?.budget_block_pct) || 100} />
         ) : route.page === "reports" ? (

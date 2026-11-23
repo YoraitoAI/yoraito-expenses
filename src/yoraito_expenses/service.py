@@ -417,6 +417,59 @@ class ExpenseService:
         self.log.append("expense.voided", expense_id, actor.user_id, {}, now)
         return self.get(expense_id)
 
+    # reimbursement batches: what finance pays in one run, and who gets how much
+    def batches(self) -> list[dict]:
+        """Every batch, newest first. Status and payouts are derived from the expenses themselves, never stored, so
+        they cannot disagree with them: ``scheduled`` (none paid), ``partly_paid`` or ``paid``."""
+        expenses = self.all()
+        out = []
+        for ev in self.log.read():
+            if ev["type"] != "batch.created":
+                continue
+            p = ev["payload"]
+            lines = [{"expense_id": eid, "owner": expenses[eid]["owner"], "vendor": expenses[eid].get("vendor"),
+                      "base_amount": expenses[eid]["base_amount"], "status": expenses[eid]["status"]}
+                     for eid in p["expense_ids"] if eid in expenses]
+            paid = [line for line in lines if line["status"] == states.PAID]
+            totals: dict[str, Decimal] = {}
+            counts: dict[str, int] = {}
+            for line in lines:
+                totals[line["owner"]] = totals.get(line["owner"], Decimal(0)) + line["base_amount"]
+                counts[line["owner"]] = counts.get(line["owner"], 0) + 1
+            payouts = sorted(({"owner": o, "count": counts[o], "total": round_money(t, self.base_currency)}
+                              for o, t in totals.items()), key=lambda x: (-x["total"], x["owner"]))
+            out.append({"batch_id": ev["expense_id"], "created_by": ev["actor"], "created_at": ev["ts"],
+                        "method": p["method"], "scheduled_date": p["scheduled_date"], "currency": p["currency"],
+                        "total": Decimal(str(p["total"])), "lines": lines, "payouts": payouts, "paid_count": len(paid),
+                        "status": "paid" if lines and len(paid) == len(lines) else "partly_paid" if paid else "scheduled"})
+        return out[::-1]
+
+    def batch(self, batch_id: str) -> dict:
+        for found in self.batches():
+            if found["batch_id"] == batch_id:
+                return found
+        raise NotFound(f"no batch {batch_id}")
+
+    def pay_batch(self, actor: Actor, batch_id: str, paid_date: date, reference: str = "",
+                  now: datetime | None = None) -> dict:
+        """Record the payment of every expense in the batch still waiting for it, with one reference.
+
+        All or nothing: every payment is checked first (the payer must be finance, and with segregation of duties not
+        the owner or an approver of any of them), so a refusal never leaves a batch half paid. Expenses already paid
+        are skipped, so a batch can be completed after a partial run.
+        """
+        due = [self.get(line["expense_id"]) for line in self.batch(batch_id)["lines"] if line["status"] == states.SCHEDULED]
+        if not due:
+            raise states.TransitionError(f"batch {batch_id} has nothing left to pay")
+        for exp in due:
+            states.check_transition(exp["status"], "pay")
+            pol.check_can_pay(actor.user_id, exp["owner"], [a["approver"] for a in exp["approvals"]], set(actor.roles),
+                              self.policy)
+        for exp in due:
+            self.log.append("expense.paid", exp["id"], actor.user_id,
+                            {"paid_date": paid_date, "reference": reference}, now)
+        return self.batch(batch_id)
+
     # helpers
     def _money_fields(self, amount, currency: str, fx_rate) -> dict:
         value = round_money(parse_amount(amount), currency)
