@@ -22,6 +22,9 @@ from decimal import Decimal
 from .duplicates import similar_vendor
 
 _ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+# A chart-of-accounts code such as 6200, 6200-100 or 6200.10. Starts with a letter or digit (so it can never be read as a
+# spreadsheet formula), is short, and has no spaces: what accounting software accepts as an account number.
+_GL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,31}$")
 
 
 def check_id(category_id: str) -> str:
@@ -54,6 +57,31 @@ def replay_categories(events: list[dict]) -> tuple[dict[str, dict], dict[str, di
         elif kind == "vendor_rule.removed":
             rules.pop(eid, None)
     return cats, rules
+
+
+def check_gl_code(code: str | None) -> str | None:
+    """The trimmed GL account code, or None if there is none. Refuses anything that is not a plausible account code."""
+    code = (code or "").strip()
+    if not code:
+        return None
+    if not _GL.match(code):
+        raise ValueError("a GL account code uses letters, digits and . - _ : / only, starts with a letter or digit, max 32")
+    return code
+
+
+def effective_gl_codes(categories: dict[str, dict]) -> dict[str, str | None]:
+    """The GL code each category books to: its own, else the nearest parent's, else None (uncoded)."""
+    out: dict[str, str | None] = {}
+    for cid in categories:
+        current, seen, code = cid, set(), None
+        while current is not None and current in categories and current not in seen:
+            seen.add(current)
+            code = categories[current].get("gl_account_code")
+            if code:
+                break
+            current = categories[current].get("parent_id")
+        out[cid] = code or None
+    return out
 
 
 def check_parent(categories: dict[str, dict], category_id: str, parent_id: str | None) -> None:

@@ -31,6 +31,21 @@ export interface CategoryForm {
 export const emptyCategoryForm = (): CategoryForm => ({ category_id: "", name: "", parent_id: "", gl_account_code: "", limit_amount: "" });
 
 const ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+// Same rule as the daemon: an account number, starting with a letter or digit, no spaces, at most 32 characters.
+const GL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,31}$/;
+
+/** The GL code a category books to and where it comes from: its own, else the nearest parent's, else none. */
+export function effectiveGl(categories: Category[], id: string): { code: string; from: Category | null } | null {
+  const byId = new Map(categories.map((c) => [c.category_id, c]));
+  const seen = new Set<string>();
+  let current = byId.get(id);
+  while (current && !seen.has(current.category_id)) {
+    seen.add(current.category_id);
+    if (current.gl_account_code) return { code: current.gl_account_code, from: current.category_id === id ? null : current };
+    current = current.parent_id ? byId.get(current.parent_id) : undefined;
+  }
+  return null;
+}
 
 /** Would making ``parent`` the parent of ``id`` create a loop (including a category being its own parent)? */
 export function wouldLoop(categories: Category[], id: string, parent: string | null): boolean {
@@ -55,6 +70,8 @@ export function validateCategory(form: CategoryForm, categories: Category[], edi
   if (!ID.test(id)) errors.category_id = "Use lowercase letters, digits, '-' and '_' (up to 64), starting with a letter or digit.";
   else if (!editing && categories.some((c) => c.category_id === id)) errors.category_id = "A category with this id already exists.";
   if (!form.name.trim()) errors.name = "Enter a name.";
+  if (form.gl_account_code.trim() && !GL.test(form.gl_account_code.trim()))
+    errors.gl_account_code = "Letters, digits and . - _ : / only, no spaces, starting with a letter or digit (up to 32).";
   if (form.limit_amount.trim() && !isPositiveDecimal(form.limit_amount.trim())) errors.limit_amount = "Use digits and a dot, like 250.00, greater than zero.";
   const parent = form.parent_id.trim();
   if (parent && !categories.some((c) => c.category_id === parent)) errors.parent_id = "That parent does not exist.";

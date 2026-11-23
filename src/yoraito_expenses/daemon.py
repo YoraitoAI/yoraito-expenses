@@ -155,7 +155,7 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         """Exact totals in the base currency. Default: approved, scheduled and paid expenses only."""
         wanted = tuple(s.strip() for s in statuses.split(",") if s.strip()) if statuses else reports.DEFAULT_STATUSES
         return jsonable(reports.summarize(
-            list(svc.all().values()), group_by, statuses=wanted,
+            svc.with_gl_account(list(svc.all().values())), group_by, statuses=wanted,
             start=date.fromisoformat(start) if start else None, end=date.fromisoformat(end) if end else None))
 
     @app.get("/api/exports/expenses.csv")
@@ -169,7 +169,7 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         wanted = tuple(s.strip() for s in status.split(",") if s.strip()) if status else None
         names = {c["category_id"]: c.get("name") or c["category_id"] for c in svc.categories().values()}
         # a byte-order mark so Excel opens the file as UTF-8 and keeps accents in vendor names
-        body = "﻿" + export.expenses_csv(list(svc.all().values()), names, statuses=wanted, start=lo, end=hi)
+        body = "\ufeff" + export.expenses_csv(svc.with_gl_account(list(svc.all().values())), names, statuses=wanted, start=lo, end=hi)
         return Response(body.encode("utf-8"), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="expenses.csv"'})
 
@@ -189,7 +189,7 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         except ValueError:
             raise HTTPException(422, "start and end must be dates like 2026-11-30") from None
         wanted = tuple(s.strip() for s in status.split(",") if s.strip()) if status else None
-        rows = export.select(list(svc.all().values()), statuses=wanted, start=lo, end=hi)
+        rows = export.select(svc.with_gl_account(list(svc.all().values())), statuses=wanted, start=lo, end=hi)
         intact, broken_at = svc.log.verify()
         names = {c["category_id"]: c.get("name") or c["category_id"] for c in svc.categories().values()}
         # a temporary file, not memory: a year of receipts can be large. It is removed once the response is sent.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Category, buildTree, categoryPayload, emptyCategoryForm, significantLength, validateCategory, validateRule, wouldLoop } from "./categories";
+import { type Category, buildTree, categoryPayload, effectiveGl, emptyCategoryForm, significantLength, validateCategory, validateRule, wouldLoop } from "./categories";
 
 const cat = (category_id: string, name: string, parent_id: string | null = null): Category => ({
   category_id, name, parent_id, gl_account_code: null, limit_amount: null,
@@ -81,5 +81,35 @@ describe("vendor rules", () => {
     for (const p of ["", "ab", " . ", "a b"]) expect(validateRule(p, "travel").pattern, p).toBeDefined();
     expect(validateRule("uber", "travel")).toEqual({});
     expect(validateRule("uber", "").category_id).toBeDefined();
+  });
+});
+
+describe("effectiveGl", () => {
+  const coded = (id: string, name: string, parent: string | null, code: string | null): Category => ({ ...cat(id, name, parent), gl_account_code: code });
+  const chart = [coded("travel", "Travel", null, "6200"), coded("taxi", "Taxi", "travel", null), coded("air", "Air", "travel", "6210"), coded("misc", "Misc", null, null)];
+  it("is the category's own code, with no source", () => {
+    expect(effectiveGl(chart, "air")).toEqual({ code: "6210", from: null });
+    expect(effectiveGl(chart, "travel")).toEqual({ code: "6200", from: null });
+  });
+  it("is the nearest parent's code, saying whose it is", () => {
+    expect(effectiveGl(chart, "taxi")).toEqual({ code: "6200", from: chart[0] });
+  });
+  it("is nothing for an uncoded branch or an unknown category", () => {
+    expect(effectiveGl(chart, "misc")).toBeNull();
+    expect(effectiveGl(chart, "nope")).toBeNull();
+  });
+  it("cannot hang on a loop", () => {
+    const loop = [coded("a", "A", "b", null), coded("b", "B", "a", null)];
+    expect(effectiveGl(loop, "a")).toBeNull();
+  });
+});
+
+describe("GL account code validation", () => {
+  const errs = (code: string) => validateCategory(form({ gl_account_code: code }), CATS, false).gl_account_code;
+  it("accepts account numbers and blank", () => {
+    for (const ok of ["", "  ", "6200", "6200.10", "6200-100", "EXP:TRAVEL", "5000/01"]) expect(errs(ok), ok).toBeUndefined();
+  });
+  it("refuses what the daemon refuses, including anything a spreadsheet would run as a formula", () => {
+    for (const bad of ["=1+1", "-5", "+1", "@sum", "62 00", "6200;", "x".repeat(33)]) expect(errs(bad), bad).toBeTruthy();
   });
 });

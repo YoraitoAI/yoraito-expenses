@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import {
-  type Category, type CategoryForm, type Suggestion, type VendorRule, buildTree, categoryPayload, emptyCategoryForm,
+  type Category, type CategoryForm, type Suggestion, type VendorRule, buildTree, categoryPayload, effectiveGl, emptyCategoryForm,
   validateCategory, validateRule,
 } from "../categories";
 import { formatMoney } from "../format";
@@ -106,7 +106,13 @@ export function CategoriesPage({ identity, currency }: { identity: Identity; cur
             {tree.map(({ category: c, depth }) => (
               <tr key={c.category_id} className="border-t border-faint">
                 <td className="px-3 py-2" style={{ paddingLeft: `${0.75 + depth * 1.5}rem` }}>{depth > 0 && "↳ "}{c.name} <span className="text-xs text-muted">{c.category_id}</span></td>
-                <td className="px-3 py-2">{c.gl_account_code ?? <span className="text-muted">—</span>}</td>
+                <td className="px-3 py-2">
+                  {(() => {
+                    const gl = effectiveGl(categories, c.category_id);
+                    if (!gl) return <span className="text-muted">—</span>;
+                    return gl.from ? <>{gl.code} <span className="text-xs text-muted">from {gl.from.name}</span></> : gl.code;
+                  })()}
+                </td>
                 <td className="px-3 py-2 text-right tabular-nums">{c.limit_amount ? formatMoney(c.limit_amount, currency) : <span className="text-muted">—</span>}</td>
                 <td className="px-3 py-2 text-right text-xs">
                   {canEdit && (<>
@@ -132,7 +138,7 @@ export function CategoriesPage({ identity, currency }: { identity: Identity; cur
                 {tree.filter((r) => r.category.category_id !== form.category_id).map((r) => <option key={r.category.category_id} value={r.category.category_id}>{"  ".repeat(r.depth)}{r.category.name}</option>)}
               </select>{shown && errors.parent_id && <span className="text-bad">{errors.parent_id}</span>}
             </label>
-            <label className="text-xs text-muted">GL account<input className={input} placeholder="6200" value={form.gl_account_code} onChange={(e) => set("gl_account_code", e.target.value)} /></label>
+            <label className="text-xs text-muted">GL account<input className={input} placeholder="6200" value={form.gl_account_code} onChange={(e) => set("gl_account_code", e.target.value)} />{shown && errors.gl_account_code && <span className="text-bad">{errors.gl_account_code}</span>}</label>
             <label className="text-xs text-muted">Limit ({currency})<input className={`${input} tabular-nums`} inputMode="decimal" placeholder="none" value={form.limit_amount} onChange={(e) => set("limit_amount", e.target.value)} />{shown && errors.limit_amount && <span className="text-bad">{errors.limit_amount}</span>}</label>
           </div>
           <div className="mt-3 flex gap-3">
