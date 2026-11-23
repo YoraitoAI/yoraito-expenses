@@ -127,6 +127,11 @@ export function CaptureView({ identity }: { identity: Identity }) {
               Enter it without a receipt
             </button>
           </p>
+          <p className="text-sm">
+            <a className="inline-flex min-h-[36px] items-center px-2 text-action underline" href="#/mileage">
+              Claiming mileage for a drive instead
+            </a>
+          </p>
         </div>
       )}
 

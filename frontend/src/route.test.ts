@@ -9,6 +9,14 @@ describe("reimbursements route", () => {
   });
 });
 
+describe("mileage route", () => {
+  it("opens the mileage page", () => {
+    expect(parseRoute("#/mileage")).toEqual({ page: "mileage" });
+    expect(parseRoute("#/mileage/")).toEqual({ page: "mileage" });
+    expect(parseRoute("#/mileages")).toEqual({ page: "list" });
+  });
+});
+
 describe("parseRoute", () => {
   it("shows the list by default", () => {
     for (const hash of ["", "#", "#/", "#/other", "#/expenses", "#/expenses/"]) expect(parseRoute(hash)).toEqual({ page: "list" });

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from datetime import date
+from decimal import Decimal, InvalidOperation
 
 from fastapi import Body, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -23,7 +24,7 @@ from .capture import ScanService, review
 from .duplicates import find_duplicates
 from .events import EventLog
 from .paths import events_path, snapshot_root
-from .policy import PolicyError, ROLES
+from .policy import Policy, PolicyError, ROLES
 from .service import Actor, ExpenseService, NotFound
 from .states import TransitionError
 
@@ -41,9 +42,25 @@ def _actor(user: str | None, roles: str | None) -> Actor:
     return Actor(user, frozenset(names))
 
 
+def _policy_from_env() -> Policy:
+    """The default policy plus the mileage rate, the one setting a company must supply (YORAITO_MILEAGE_RATE per
+    YORAITO_MILEAGE_UNIT, in the base currency). An unreadable rate stops startup rather than silently paying nothing."""
+    raw = os.environ.get("YORAITO_MILEAGE_RATE", "").strip()
+    if not raw:
+        return Policy()
+    try:
+        rate = Decimal(raw)
+    except InvalidOperation:
+        raise SystemExit(f"YORAITO_MILEAGE_RATE must be a number such as 0.67, not {raw!r}") from None
+    if rate < 0:
+        raise SystemExit("YORAITO_MILEAGE_RATE cannot be negative")
+    return Policy(mileage_rate=rate, mileage_unit=os.environ.get("YORAITO_MILEAGE_UNIT", "km").strip() or "km")
+
+
 def create_app(service: ExpenseService | None = None, *, port: int | None = None, guard: bool = True,
                scans: ScanService | None = None) -> FastAPI:
-    svc = service or ExpenseService(EventLog(events_path()), base_currency=os.environ.get("YORAITO_BASE_CURRENCY", "USD"))
+    svc = service or ExpenseService(EventLog(events_path()), _policy_from_env(),
+                                    base_currency=os.environ.get("YORAITO_BASE_CURRENCY", "USD"))
     scans = scans or ScanService()
     app = FastAPI(title="yoraito-expenses", version=__version__)
 
@@ -74,7 +91,8 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         return {"base_currency": svc.base_currency, "receipt_required_over": str(svc.policy.receipt_required_over),
                 "max_receipt_bytes": receipts.MAX_BYTES,
                 "segregation_of_duties": svc.policy.segregation_of_duties,
-                "budget_warn_pct": str(svc.policy.budget_warn_pct), "budget_block_pct": str(svc.policy.budget_block_pct)}
+                "budget_warn_pct": str(svc.policy.budget_warn_pct), "budget_block_pct": str(svc.policy.budget_block_pct),
+                "mileage_rate": str(svc.policy.mileage_rate), "mileage_unit": svc.policy.mileage_unit}
 
     @app.get("/api/summary")
     def summary():
@@ -111,6 +129,20 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
                              department=body.get("department"), project_id=body.get("project_id"),
                              fx_rate=body.get("fx_rate"), splits=body.get("splits"),
                              receipt_sha256=sha, ocr_result=ocr_result)
+        except KeyError as exc:
+            raise HTTPException(422, f"missing field: {exc.args[0]}") from None
+        return jsonable(exp)
+
+    @app.post("/api/expenses/mileage")
+    def create_mileage(body: dict = Body(...), x_yoraito_user: str | None = Header(None),
+                       x_yoraito_roles: str | None = Header(None)):
+        """A mileage claim: the server works the amount out from the distance and the company rate."""
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
+        try:
+            exp = svc.create_mileage(actor, body["distance"], date.fromisoformat(body["date"]), body["origin"],
+                                     body["destination"], round_trip=bool(body.get("round_trip")),
+                                     purpose=str(body.get("purpose") or ""), category_id=body.get("category_id"),
+                                     department=body.get("department"), project_id=body.get("project_id"))
         except KeyError as exc:
             raise HTTPException(422, f"missing field: {exc.args[0]}") from None
         return jsonable(exp)

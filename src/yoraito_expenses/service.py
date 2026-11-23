@@ -25,6 +25,7 @@ from .money import allocate, convert, parse_amount, round_money
 from .policy import BudgetStatus, Policy
 
 SYSTEM_ACTOR = "system:auto-approve"
+MAX_DISTANCE = Decimal("10000")  # one claim; a typo like 1000000 km is refused, not paid
 
 
 class NotFound(KeyError):
@@ -287,7 +288,7 @@ class ExpenseService:
     def create(self, actor: Actor, amount, currency: str, vendor: str, on: date, *, category_id: str | None = None,
                description: str = "", receipt_sha256: str | None = None, ocr_result: dict | None = None,
                department: str | None = None, project_id: str | None = None, fx_rate=None,
-               splits: list[dict] | None = None, now: datetime | None = None) -> dict:
+               splits: list[dict] | None = None, mileage: dict | None = None, now: datetime | None = None) -> dict:
         """Create a draft. In another currency than the company's, the exchange rate is required and is kept
         with the expense, so later rate changes never alter it."""
         currency = currency.upper()
@@ -298,8 +299,40 @@ class ExpenseService:
         self.log.append("expense.created", expense_id, actor.user_id, {
             "currency": currency, "vendor": vendor.strip(), "date": on, "category_id": category_id,
             "description": description, "receipt_sha256": receipt_sha256, "ocr_result": ocr_result,
-            "department": department, "project_id": project_id, **fields}, now)
+            "department": department, "project_id": project_id, "mileage": mileage, **fields}, now)
         return self.get(expense_id)
+
+    def create_mileage(self, actor: Actor, distance, on: date, origin: str, destination: str, *, round_trip: bool = False,
+                       purpose: str = "", category_id: str | None = None, department: str | None = None,
+                       project_id: str | None = None, now: datetime | None = None) -> dict:
+        """A mileage claim: the amount is the distance times the company rate, in the base currency.
+
+        The rate in force is kept with the claim (like an exchange rate), so changing it later never alters an old
+        claim. There is no receipt for a drive, so the receipt flag does not apply to it.
+        """
+        rate = self.policy.mileage_rate
+        if rate <= 0:
+            raise ValueError("mileage claims are not set up: the company has not set a rate per "
+                             f"{self.policy.mileage_unit} (YORAITO_MILEAGE_RATE)")
+        km = parse_amount(distance)
+        if not Decimal(0) < km <= MAX_DISTANCE:
+            raise ValueError(f"distance must be more than 0 and at most {MAX_DISTANCE} {self.policy.mileage_unit}")
+        origin, destination = origin.strip(), destination.strip()
+        if not origin or not destination:
+            raise ValueError("a mileage claim needs where the trip started and where it ended")
+        total = km * 2 if round_trip else km
+        shown = format(total.normalize(), "f")  # "120", not "120.0000" or "1.2E+2"
+        amount = round_money(total * rate, self.base_currency)
+        if amount <= 0:
+            raise ValueError("that distance is worth less than the smallest unit of money")
+        unit = self.policy.mileage_unit
+        description = f"{origin} to {destination}{', round trip' if round_trip else ''}: {shown} {unit}"
+        if purpose.strip():
+            description += f" ({purpose.strip()})"
+        return self.create(actor, amount, self.base_currency, "Mileage", on, category_id=category_id,
+                           description=description, department=department, project_id=project_id,
+                           mileage={"distance": shown, "unit": unit, "rate": str(rate), "origin": origin,
+                                    "destination": destination, "round_trip": round_trip}, now=now)
 
     def update(self, actor: Actor, expense_id: str, now: datetime | None = None, **changes) -> dict:
         exp = self.get(expense_id)
@@ -313,6 +346,8 @@ class ExpenseService:
         unknown = set(changes) - allowed - {"amount", "currency", "fx_rate", "splits"}
         if unknown:
             raise ValueError(f"cannot change: {', '.join(sorted(unknown))}")
+        if exp.get("mileage") and {"amount", "currency", "fx_rate", "splits"} & set(changes):
+            raise ValueError("the amount of a mileage claim comes from its distance; void it and claim again")
         if {"amount", "currency", "fx_rate", "splits"} & set(changes):
             currency = (changes.get("currency") or exp["currency"]).upper()
             money = self._money_fields(changes.get("amount", exp["amount"]), currency,
@@ -329,7 +364,7 @@ class ExpenseService:
         states.check_transition(exp["status"], "submit")
         budget = self.budget_lookup(exp)
         levels = pol.required_levels(exp["base_amount"], self.policy, budget)
-        flags = pol.policy_flags(exp["base_amount"], exp.get("category_id"), bool(exp.get("receipt_sha256")),
+        flags = pol.policy_flags(exp["base_amount"], exp.get("category_id"), bool(exp.get("receipt_sha256") or exp.get("mileage")),
                                  self._effective_policy(), budget)
         duplicates = find_duplicates(exp, list(self.all().values()), exclude_id=expense_id)
         flags += [f"possible duplicate of {m.expense_id[:8]}: {m.reason}" for m in duplicates]

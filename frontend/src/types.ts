@@ -55,6 +55,9 @@ export interface Config {
   segregation_of_duties: boolean;
   budget_warn_pct: string;
   budget_block_pct: string;
+  /** Base currency per unit of distance. "0" means the company has not set mileage claims up. */
+  mileage_rate: string;
+  mileage_unit: string;
 }
 export interface Category {
   category_id: string;
