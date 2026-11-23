@@ -100,6 +100,32 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
             raise HTTPException(422, f"missing field: {exc.args[0]}") from None
         return jsonable(exp)
 
+    @app.get("/api/proposals")
+    def list_proposals(status: str | None = None):
+        return jsonable(svc.proposals(status))
+
+    @app.post("/api/proposals")
+    def propose(body: dict = Body(...), x_yoraito_user: str | None = Header(None),
+                x_yoraito_roles: str | None = Header(None)):
+        """Suggest a change on behalf of the calling user. Records it; changes nothing until it is approved."""
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
+        try:
+            return jsonable(svc.propose(str(body.get("proposed_by") or "api"), actor.user_id, body["action"],
+                                        body.get("payload") or {}, str(body.get("summary") or "")))
+        except KeyError as exc:
+            raise HTTPException(422, f"missing field: {exc.args[0]}") from None
+
+    @app.post("/api/proposals/{proposal_id}/approve")
+    def approve_proposal(proposal_id: str, x_yoraito_user: str | None = Header(None),
+                         x_yoraito_roles: str | None = Header(None)):
+        return jsonable(svc.approve_proposal(_actor(x_yoraito_user, x_yoraito_roles), proposal_id))
+
+    @app.post("/api/proposals/{proposal_id}/reject")
+    def reject_proposal(proposal_id: str, body: dict = Body(default={}), x_yoraito_user: str | None = Header(None),
+                        x_yoraito_roles: str | None = Header(None)):
+        return jsonable(svc.reject_proposal(_actor(x_yoraito_user, x_yoraito_roles), proposal_id,
+                                            str(body.get("comment") or "")))
+
     @app.get("/api/categories")
     def list_categories():
         return jsonable(sorted(svc.categories().values(), key=lambda c: c["category_id"]))
