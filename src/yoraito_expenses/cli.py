@@ -60,6 +60,12 @@ def main(argv: list[str] | None = None) -> int:
                        ("mfa-reset", "Clear an account's two-factor sign-in (lost phone and recovery codes) and end its sessions")):
         users_sub.add_parser(name, help=text).add_argument("name")
 
+    ai = sub.add_parser("ai-eval", help="Measure the configured AI model on a CORD-v2 parquet file (needs YORAITO_EXPENSES_AI)")
+    ai.add_argument("dataset")
+    ai.add_argument("--limit", type=int, default=20)
+    ai.add_argument("--cache", default=None, help="folder of cached OCR output, to skip re-running OCR")
+    ai.add_argument("--report", default=None, help="write the JSON report here")
+
     args = parser.parse_args(argv)
     if args.command == "user":
         from .user_cli import run as run_user
@@ -104,6 +110,30 @@ def main(argv: list[str] | None = None) -> int:
 
         names = args.engines.split(",") if args.engines else None
         report = evaluate(Path(args.dataset), names, args.limit, args.variant, Path(args.cache) if args.cache else None,
+                          progress=lambda n: print(".", end="", flush=True))
+        print()
+        print(report.render())
+        if args.report:
+            Path(args.report).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.report).write_text(json.dumps(report.to_dict(), indent=2), encoding="utf-8")
+        return 0
+    if args.command == "ai-eval":
+        import os
+        from pathlib import Path
+
+        from . import ai_assist
+        from .ai_eval import evaluate as evaluate_ai
+
+        try:
+            settings = ai_assist.settings_from_env(dict(os.environ))
+        except ai_assist.AiConfigError as exc:
+            print(f"error: {exc}")
+            return 1
+        if settings is None:
+            print("error: AI help is off. Set YORAITO_EXPENSES_AI=local (or cloud) and YORAITO_EXPENSES_LLM_MODEL first.")
+            return 1
+        assistant = ai_assist.Assistant(ai_assist.build_llm(settings, dict(os.environ)), settings)
+        report = evaluate_ai(Path(args.dataset), assistant, args.limit, Path(args.cache) if args.cache else None,
                           progress=lambda n: print(".", end="", flush=True))
         print()
         print(report.render())

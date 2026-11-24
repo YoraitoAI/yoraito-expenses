@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Scan, edited, emptyForm, pageNote, prefill, toPayload, validate } from "./capture";
+import { type AssistResult, type Scan, assistWarning, edited, emptyForm, mergeAssist, pageNote, pickCategory, prefill, toPayload, validate } from "./capture";
 
 const SCAN: Scan = {
   suggestion: {
@@ -116,5 +116,64 @@ describe("edited", () => {
     expect(edited("vendor", "Blue Bottle", suggested)).toBe(true);
     expect(edited("description", "client coffee", suggested)).toBe(true);
     expect(edited("description", "", suggested)).toBe(false);
+  });
+});
+
+describe("AI help", () => {
+  const ai = (over: Partial<AssistResult["suggestion"]> = {}): AssistResult => ({
+    suggestion: {
+      total: { value: "10.58", confidence: "low", note: "Read by the AI model" },
+      vendor: { value: "Blue Bottle Coffee", confidence: "low", note: "Read by the AI model" },
+      ...over,
+    },
+    category_suggestion: { category_id: "meals", confidence: "low", reason: "model" },
+    dropped: [],
+  });
+  const ocr = (suggestion: Scan["suggestion"]): Scan => ({ suggestion, pages: 1 });
+
+  it("changes nothing without a result", () => {
+    const scan = ocr({ total: { value: "5", confidence: "high" } });
+    expect(mergeAssist(scan, null)).toBe(scan);
+    expect(mergeAssist(null, null)).toBeNull();
+  });
+  it("fills the gaps OCR left, as low confidence", () => {
+    const merged = mergeAssist(ocr({ date: { value: "2026-11-14", confidence: "high" } }), ai())!;
+    expect(merged.suggestion.total).toMatchObject({ value: "10.58", confidence: "low" });
+    expect(merged.suggestion.vendor?.value).toBe("Blue Bottle Coffee");
+    expect(merged.suggestion.date?.value).toBe("2026-11-14");
+  });
+  it("works when OCR failed completely", () => {
+    expect(mergeAssist(null, ai())!.suggestion.total?.value).toBe("10.58");
+  });
+  it("never replaces what OCR read: a disagreement becomes an alternative with a note", () => {
+    const merged = mergeAssist(ocr({ total: { value: "10.58", confidence: "high" }, vendor: { value: "BLUE BOTTLE", confidence: "medium" } }), ai({ total: { value: "99999.99", confidence: "low" } }))!;
+    expect(merged.suggestion.total).toMatchObject({ value: "10.58", confidence: "high", alternatives: ["99999.99"] });
+    expect(merged.suggestion.total?.note).toMatch(/AI model read "99999.99" instead/);
+    expect(merged.suggestion.vendor).toMatchObject({ value: "BLUE BOTTLE", confidence: "medium", alternatives: ["Blue Bottle Coffee"] });
+  });
+  it("adds nothing when the model agrees with OCR, ignoring case and spacing", () => {
+    const scan = ocr({ vendor: { value: "blue bottle coffee ", confidence: "high" } });
+    expect(mergeAssist(scan, ai())!.suggestion.vendor).toEqual(scan.suggestion.vendor);
+  });
+  it("does not repeat an alternative that is already offered", () => {
+    const scan = ocr({ total: { value: "10.58", confidence: "medium", alternatives: ["99999.99"] } });
+    expect(mergeAssist(scan, ai({ total: { value: "99999.99", confidence: "low" } }))!.suggestion.total?.alternatives).toEqual(["99999.99"]);
+  });
+  it("does not mutate the scan it was given", () => {
+    const scan = ocr({ total: { value: "10.58", confidence: "high" } });
+    const before = JSON.stringify(scan);
+    mergeAssist(scan, ai({ total: { value: "7", confidence: "low" } }));
+    expect(JSON.stringify(scan)).toBe(before);
+  });
+  it("prefers the daemon's own category and falls back to the model's", () => {
+    const own = { category_id: "travel", confidence: "high" as const, reason: "rule" };
+    expect(pickCategory(own, ai())).toBe(own);
+    expect(pickCategory(null, ai())?.category_id).toBe("meals");
+    expect(pickCategory(undefined, null)).toBeNull();
+  });
+  it("tells the person where the text goes, truthfully for local and cloud", () => {
+    expect(assistWarning(null)).toBeNull();
+    expect(assistWarning({ mode: "local", model: "qwen2.5:3b", local: true })).toMatch(/runs on this computer.*does not leave it/);
+    expect(assistWarning({ mode: "cloud", model: "gpt-x", local: false })).toMatch(/never the image.*cloud provider/);
   });
 });

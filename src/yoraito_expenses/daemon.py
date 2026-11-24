@@ -15,17 +15,20 @@ from collections.abc import Callable
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
-from fastapi import Body, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import Body, FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.background import BackgroundTask
 from yoraito_core import installkey
 from yoraito_core.crypto import EnvelopeCipher
-from yoraito_core.localapi import LocalGuard
+from yoraito_core.localapi import LocalGuard, loopback_hosts, loopback_origins
+from yoraito_core.aiboundary import PolicyError as AiPolicyError
+from yoraito_core.llm import LLMError
 from yoraito_core.mcp.values import jsonable
 from yoraito_core.secretstore import KeyringSecretStore
 from yoraito_core.storage import SnapshotStore
 
-from . import __version__, activity, auth_web, evidence, export, mailbox as mailbox_mod, notify, receipts, reports, snapshots, visibility, webauth
+from . import (__version__, activity, ai_assist, auth_web, evidence, export, mailbox as mailbox_mod, notify, receipts,
+               report_pdf, reports, snapshots, visibility, webauth)
 from .capture import ScanService, review
 from .duplicates import find_duplicates
 from .events import EventLog
@@ -135,6 +138,25 @@ def allowed_hosts(env: dict[str, str]) -> list[str]:
     return hosts
 
 
+def _assistant_from_env() -> ai_assist.Assistant | None:
+    """The AI assistant if the company turned it on (YORAITO_EXPENSES_AI), else None."""
+    try:
+        settings = ai_assist.settings_from_env(dict(os.environ))
+    except ai_assist.AiConfigError as exc:
+        raise SystemExit(str(exc)) from None
+    return ai_assist.Assistant(ai_assist.build_llm(settings, dict(os.environ)), settings) if settings else None
+
+
+def public_port(listening: int, env: dict[str, str] | None = None) -> int:
+    """The port the browser uses to reach the daemon."""
+    raw = ((env if env is not None else os.environ).get("YORAITO_EXPENSES_PUBLIC_PORT") or "").strip()
+    if not raw:
+        return listening
+    if not raw.isdigit() or not 1 <= int(raw) <= 65535:
+        raise SystemExit(f"YORAITO_EXPENSES_PUBLIC_PORT must be a port number from 1 to 65535, not {raw!r}")
+    return int(raw)
+
+
 def default_service() -> ExpenseService:
     """The service over this install's event log, with the policy taken from the environment."""
     return ExpenseService(EventLog(events_path()), _policy_from_env(),
@@ -142,7 +164,8 @@ def default_service() -> ExpenseService:
 
 
 def create_app(service: ExpenseService | None = None, *, port: int | None = None, guard: bool = True,
-               scans: ScanService | None = None, users: UserStore | None = None, mailbox=None) -> FastAPI:
+               scans: ScanService | None = None, assistant: ai_assist.Assistant | None = None,
+               users: UserStore | None = None, mailbox=None) -> FastAPI:
     svc = service or default_service()
     scans = scans or ScanService()
     app = FastAPI(title="yoraito-expenses", version=__version__)
@@ -206,7 +229,8 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
                 "segregation_of_duties": svc.policy.segregation_of_duties,
                 "budget_warn_pct": str(svc.policy.budget_warn_pct), "budget_block_pct": str(svc.policy.budget_block_pct),
                 "mileage_rate": str(svc.policy.mileage_rate), "mileage_unit": svc.policy.mileage_unit,
-                "auth": "users" if users is not None else "headers"}
+                "auth": "users" if users is not None else "headers",
+                "ai": assistant.describe() if assistant else None}
 
     @app.get("/api/summary")
     def summary(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
@@ -314,6 +338,41 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
             raise HTTPException(501, str(exc)) from None
         return Response(body, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": 'attachment; filename="expenses.xlsx"'})
+
+    @app.get("/api/exports/report.pdf")
+    def export_report_pdf(status: str | None = None, start: str | None = None, end: str | None = None,
+                          with_receipts: bool = Query(True, alias="receipts"),
+                          x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
+        if with_receipts and not actor.roles & {"finance", "admin"}:
+            raise PolicyError("only finance can include receipts in a report; ask for it without them (receipts=0)")
+        try:
+            lo = date.fromisoformat(start) if start else None
+            hi = date.fromisoformat(end) if end else None
+        except ValueError:
+            raise HTTPException(422, "start and end must be dates like 2026-11-30") from None
+        wanted = tuple(s.strip() for s in status.split(",") if s.strip()) if status else None
+        rows = export.select(svc.with_gl_account(list(svc.all().values())), statuses=wanted, start=lo, end=hi)
+        shown = len({e["receipt_sha256"] for e in rows if e.get("receipt_sha256")}) if with_receipts else 0
+        if shown > report_pdf.MAX_RECEIPTS:
+            raise HTTPException(422, f"{shown} receipts is more than one report holds ({report_pdf.MAX_RECEIPTS}); narrow the dates or status, or leave the receipts out (receipts=0)")
+        events = svc.log.read()
+        intact, broken_at = svc.log.verify()
+        names = {c["category_id"]: c.get("name") or c["category_id"] for c in svc.categories().values()}
+        tmp = tempfile.NamedTemporaryFile(prefix="report-", suffix=".pdf", delete=False)
+        try:
+            with tmp:
+                report_pdf.build(tmp, rows, category_names=names, log_intact=intact, first_break_line=broken_at,
+                                 events_in_log=len(events), generated_by=actor.user_id, include_receipts=with_receipts,
+                                 filters={"status": ", ".join(wanted) if wanted else "", "from": start, "to": end})
+        except ImportError as exc:
+            os.unlink(tmp.name)
+            raise HTTPException(501, str(exc)) from None
+        except BaseException:
+            os.unlink(tmp.name)
+            raise
+        return FileResponse(tmp.name, media_type="application/pdf", filename="expense-report.pdf",
+                            background=BackgroundTask(os.unlink, tmp.name))
 
     @app.get("/api/exports/evidence.zip")
     def export_evidence(status: str | None = None, start: str | None = None, end: str | None = None,
@@ -517,6 +576,30 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
             state = {**state, "category_suggestion": svc.suggest_category(vendor)}
         return state
 
+    @app.post("/api/receipts/{sha256}/assist")
+    def assist_receipt(sha256: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Ask the configured AI model to read this receipt's OCR text. A suggestion only; see ai_assist.py."""
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
+        if assistant is None:
+            raise HTTPException(501, "AI help is not turned on. Set YORAITO_EXPENSES_AI to local or cloud (see the README).")
+        if receipts.find(sha256) is None:
+            raise HTTPException(404, "no such receipt")
+        scan = scans.result(sha256)
+        if scan is None:
+            raise HTTPException(409, "the receipt has not finished being read yet")
+        try:
+            result = assistant.read_receipt(ai_assist.receipt_text(scan), list(svc.categories().values()))
+        except AiPolicyError as exc:
+            raise HTTPException(409, str(exc)) from None
+        except LLMError as exc:
+            raise HTTPException(502, f"the AI model could not be reached or answered badly: {exc}") from None
+        desc = assistant.describe()
+        # Audit: who used which model, whether it was local, how much text, which fields came back. Never the text or reply.
+        svc.log.append("ai.assist", sha256, actor.user_id, {"provider": desc["provider"], "model": desc["model"],
+                                                            "local": desc["local"], "chars": result["chars"],
+                                                            "fields": sorted(result["fields"]), "dropped": len(result["dropped"])})
+        return {**ai_assist.as_suggestions(result, desc, scan), "dropped": result["dropped"], "ai": desc}
+
     @app.get("/api/receipts/{sha256}/file")
     def receipt_file(sha256: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
         found = receipts.find(sha256)
@@ -607,13 +690,22 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
                                      open_paths=("/api/health", "/", "/api/auth/mode", "/api/auth/login", "/api/auth/mfa"), open_prefixes=("/assets/",))
         guarded.hosts |= set(extra)
         guarded.origins |= {f"{scheme}://{h}" for h in extra for scheme in ("http", "https")}
+        published = public_port(port)
+        if published != port:
+            guarded.hosts |= loopback_hosts(published)
+            guarded.origins |= loopback_origins(published)
         return guarded  # type: ignore[return-value]
 
     webauth.add_session_routes(app, install_key)
     webauth.add_ui(app)
     # The interface's own files are public code with no data; every /api/ call still needs the key or the cookie.
-    return LocalGuard(app, port=port, install_key=install_key,  # type: ignore[return-value]
+    guarded = LocalGuard(app, port=port, install_key=install_key,  # type: ignore[return-value]
                       open_paths=("/api/health", "/", "/login"), open_prefixes=("/assets/",))
+    published = public_port(port)
+    if published != port:
+        guarded.hosts |= loopback_hosts(published)
+        guarded.origins |= loopback_origins(published)
+    return guarded  # type: ignore[return-value]
 
 
 def run(host: str = "127.0.0.1", port: int = 8787) -> None:
