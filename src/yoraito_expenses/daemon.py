@@ -336,6 +336,41 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         return Response(body, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": 'attachment; filename="expenses.xlsx"'})
 
+    @app.get("/api/exports/report.pdf")
+    def export_report_pdf(status: str | None = None, start: str | None = None, end: str | None = None,
+                          with_receipts: bool = Query(True, alias="receipts"),
+                          x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
+        if with_receipts and not actor.roles & {"finance", "admin"}:
+            raise PolicyError("only finance can include receipts in a report; ask for it without them (receipts=0)")
+        try:
+            lo = date.fromisoformat(start) if start else None
+            hi = date.fromisoformat(end) if end else None
+        except ValueError:
+            raise HTTPException(422, "start and end must be dates like 2026-11-30") from None
+        wanted = tuple(s.strip() for s in status.split(",") if s.strip()) if status else None
+        rows = export.select(svc.with_gl_account(list(svc.all().values())), statuses=wanted, start=lo, end=hi)
+        shown = len({e["receipt_sha256"] for e in rows if e.get("receipt_sha256")}) if with_receipts else 0
+        if shown > report_pdf.MAX_RECEIPTS:
+            raise HTTPException(422, f"{shown} receipts is more than one report holds ({report_pdf.MAX_RECEIPTS}); narrow the dates or status, or leave the receipts out (receipts=0)")
+        events = svc.log.read()
+        intact, broken_at = svc.log.verify()
+        names = {c["category_id"]: c.get("name") or c["category_id"] for c in svc.categories().values()}
+        tmp = tempfile.NamedTemporaryFile(prefix="report-", suffix=".pdf", delete=False)
+        try:
+            with tmp:
+                report_pdf.build(tmp, rows, category_names=names, log_intact=intact, first_break_line=broken_at,
+                                 events_in_log=len(events), generated_by=actor.user_id, include_receipts=with_receipts,
+                                 filters={"status": ", ".join(wanted) if wanted else "", "from": start, "to": end})
+        except ImportError as exc:
+            os.unlink(tmp.name)
+            raise HTTPException(501, str(exc)) from None
+        except BaseException:
+            os.unlink(tmp.name)
+            raise
+        return FileResponse(tmp.name, media_type="application/pdf", filename="expense-report.pdf",
+                            background=BackgroundTask(os.unlink, tmp.name))
+
     @app.get("/api/exports/evidence.zip")
     def export_evidence(status: str | None = None, start: str | None = None, end: str | None = None,
                         x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
