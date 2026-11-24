@@ -34,8 +34,10 @@ from .users import AuthError, User, UserStore
 SESSION_COOKIE = "yx_session"
 HASH_SLOTS = threading.BoundedSemaphore(4)  # password hashes running at once
 HASH_WAIT = 8.0
-# Everything a person who must change their password may still do.
-ALLOWED_WHILE_MUST_CHANGE = {"/api/me", "/api/auth/password", "/api/auth/logout", "/api/auth/mode"}
+# Everything a person may still do while something must happen first: choosing a new password, or enrolling in two-factor
+# sign-in when their role requires it.
+ALLOWED_WHILE_MUST_CHANGE = {"/api/me", "/api/auth/password", "/api/auth/logout", "/api/auth/mode",
+                             "/api/auth/mfa/setup", "/api/auth/mfa/enable"}
 
 
 @dataclass(frozen=True)
@@ -95,9 +97,14 @@ class IdentityMiddleware:
         # Only API calls are held back. The interface's own files (/ and /assets/) carry no data and must still load, or a
         # person who reloads the page while their password change is pending would see a raw error instead of the form.
         path = scope["path"]
-        if user is not None and user.must_change_password and path.startswith("/api/") and path not in ALLOWED_WHILE_MUST_CHANGE:
+        held = user is not None and path.startswith("/api/") and path not in ALLOWED_WHILE_MUST_CHANGE
+        if held and user.must_change_password:
             await JSONResponse({"error": "You must choose a new password before doing anything else.", "code": "password_change_required"},
                                status_code=403)(scope, receive, send)
+            return
+        if held and user.mfa_required and not user.mfa_enabled:
+            await JSONResponse({"error": "Your role requires two-factor sign-in. Set it up before doing anything else.",
+                                "code": "mfa_enrolment_required"}, status_code=403)(scope, receive, send)
             return
         value = Identity(user.user_id, user.roles) if user else NOT_SIGNED_IN
         token = current_identity.set(value)
@@ -117,7 +124,8 @@ def me(request: Request, store: UserStore) -> User:
 
 def _refuse(error: AuthError) -> JSONResponse:
     status = {"locked": 429, "invalid_credentials": 401, "weak_password": 422, "bad_user": 422, "bad_roles": 422, "exists": 409,
-              "no_such_user": 404, "last_admin": 409, "busy": 503}.get(error.code, 400)
+              "no_such_user": 404, "last_admin": 409, "busy": 503, "invalid_code": 401, "challenge_expired": 401,
+              "mfa_not_started": 409, "mfa_enabled": 409, "mfa_required": 409, "mfa_unreadable": 409, "mfa_unavailable": 501}.get(error.code, 400)
     headers = {"Retry-After": str(error.retry_after)} if error.retry_after else {}
     return JSONResponse({"error": str(error), "code": error.code}, status_code=status, headers=headers)
 
@@ -145,8 +153,23 @@ def add_auth_routes(app: FastAPI, store: UserStore, *, secure_cookie: bool) -> N
             return _refuse(error)
         finally:
             HASH_SLOTS.release()
+        if user.mfa_enabled:
+            # The password is right, but that is half of it: no session and no cookie until the code is too. The challenge is
+            # a short-lived, single-use token that only a correct code can redeem (a few tries, counted against the lockout).
+            return {"mfa_required": True, "challenge": store.begin_challenge(user.user_id)}
         response = JSONResponse({"user": user.public()})
         set_cookie(response, store.open_session(user.user_id))  # always a new token, so an old one cannot be fixated
+        return response
+
+    @app.post("/api/auth/mfa")
+    def second_step(body: dict = Body(...)):
+        """The second step of signing in: the challenge from the password step, and a code from the app (or a recovery code)."""
+        try:
+            user, method = store.complete_challenge(str(body.get("challenge", "")), str(body.get("code", "")))
+        except AuthError as error:
+            return _refuse(error)
+        response = JSONResponse({"user": user.public()})
+        set_cookie(response, store.open_session(user.user_id, method=f"password+{method}"))
         return response
 
     @app.post("/api/auth/logout")
@@ -173,6 +196,44 @@ def add_auth_routes(app: FastAPI, store: UserStore, *, secure_cookie: bool) -> N
         finally:
             HASH_SLOTS.release()
         return {"user": changed.public()}
+
+    @app.post("/api/auth/mfa/setup")
+    def mfa_setup(request: Request):
+        """Start (or restart) enrolling: a fresh secret as text and as an otpauth link for an authenticator app."""
+        try:
+            return store.mfa_begin(me(request, store).user_id)
+        except AuthError as error:
+            return _refuse(error)
+
+    @app.post("/api/auth/mfa/enable")
+    def mfa_enable(request: Request, body: dict = Body(...)):
+        """Finish enrolling with a code from the app. The recovery codes are returned once and never again."""
+        user = me(request, store)
+        try:
+            codes = store.mfa_enable(user.user_id, str(body.get("code", "")))
+        except AuthError as error:
+            return _refuse(error)
+        return {"recovery_codes": codes, "user": store.get(user.user_id).public()}
+
+    def sensitive(request: Request, body: dict, action):
+        user = me(request, store)
+        if not HASH_SLOTS.acquire(timeout=HASH_WAIT):
+            return JSONResponse({"error": "The server is busy; try again in a moment.", "code": "busy"}, status_code=503)
+        try:
+            return action(user)
+        except AuthError as error:
+            return _refuse(error)
+        finally:
+            HASH_SLOTS.release()
+
+    @app.post("/api/auth/mfa/disable")
+    def mfa_disable(request: Request, body: dict = Body(...)):
+        return sensitive(request, body, lambda u: {"user": store.mfa_disable(u.user_id, str(body.get("password", "")), str(body.get("code", ""))).public()})
+
+    @app.post("/api/auth/mfa/recovery")
+    def mfa_recovery(request: Request, body: dict = Body(...)):
+        """New recovery codes (the old ones stop working), for someone who proves the password and a current code."""
+        return sensitive(request, body, lambda u: {"recovery_codes": store.mfa_new_recovery_codes(u.user_id, str(body.get("password", "")), str(body.get("code", "")))})
 
     # administrators manage accounts
     @app.get("/api/users")
@@ -213,6 +274,11 @@ def add_auth_routes(app: FastAPI, store: UserStore, *, secure_cookie: bool) -> N
     def reset_password(request: Request, user_id: str, body: dict = Body(...)):
         """An administrator sets a new password for someone, who must change it at their next sign-in."""
         return change(request, user_id, lambda actor: store.reset_password(user_id, str(body.get("password", "")), by=actor.user_id))
+
+    @app.post("/api/users/{user_id}/mfa/reset")
+    def mfa_reset(request: Request, user_id: str):
+        """For a lost phone and lost recovery codes: clears their two-factor and ends their sessions. Audited."""
+        return change(request, user_id, lambda actor: store.mfa_reset(user_id, by=actor.user_id))
 
     @app.post("/api/users/{user_id}/unlock")
     def unlock(request: Request, user_id: str):

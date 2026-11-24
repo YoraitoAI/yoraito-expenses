@@ -80,11 +80,14 @@ def run(args, *, store: UserStore | None = None, prompt: Callable[[str], str] = 
         elif command in ("disable", "enable"):
             user = store.set_disabled(args.name, command == "disable", by="operator")
             out(f"{user.user_id} is {'disabled' if user.disabled else 'enabled'}.")
+        elif command == "mfa-reset":
+            store.mfa_reset(args.name, by="operator")
+            out(f"{args.name}: two-factor cleared and their sessions ended. They enrol again at their next sign-in if their role requires it.")
         elif command == "unlock":
             store.unlock(args.name, by="operator")
             out(f"{args.name}: failed-attempt count cleared.")
         else:
-            out("error: choose a subcommand: add, list, passwd, roles, disable, enable, unlock")
+            out("error: choose a subcommand: add, list, passwd, roles, disable, enable, unlock, mfa-reset")
             return 1
     except AuthError as error:
         out(f"error: {error}")

@@ -447,9 +447,23 @@ duplicate of someone else's receipt is still flagged, without saying whose.
 proxy and set `YORAITO_EXPENSES_ALLOWED_HOSTS=expenses.example.com` and `YORAITO_EXPENSES_COOKIE_SECURE=1`; a host that is not this
 computer without secure cookies stops startup, because a session cookie that could cross a network in clear text is a stolen session.
 
-**Not here yet.** Two-factor sign-in, personal access tokens (so the AI client can sign in as a person; until then use the default
-mode for it), email password reset, and a team structure (so a manager sees only their reports). Failure counters live in memory, so
-a restart clears them. Rotating the install key signs everyone out, because sessions are keyed from it.
+**Two-factor sign-in.** A second step when signing in: a 6-digit code from any authenticator app (Google Authenticator, Microsoft
+Authenticator, 1Password, Authy), standard TOTP (RFC 6238). Anyone can turn it on from their account page; **roles that approve and
+pay (admin, finance, CFO) are required to**, and until they have set it up they can do nothing else. Change that with
+`YORAITO_EXPENSES_MFA_REQUIRED_ROLES` (comma separated; set it empty to require it of nobody). Setup shows the key to type into the app
+(or a link to open on the phone) and then **10 one-time recovery codes, shown once**, for a lost phone. The password alone never
+opens a session for an account that has it: it earns a short-lived challenge that only a correct code redeems, a code works once
+(a code just used, or seen over a shoulder, is worthless), and wrong codes count against the same lockout as wrong passwords.
+Secrets are stored encrypted (AES-256-GCM, bound to the account, keyed from the install key), never in the clear; recovery codes only as
+hashes. Turning it off, or making new recovery codes, needs the password and a current code, and a required role cannot turn it off.
+
+*Lost phone and recovery codes:* an administrator presses **Reset two-factor** on the Users page, or the operator runs
+`yoraito-expenses user mfa-reset NAME`; the person is signed out and sets it up again. *Changing or losing the install key makes every
+stored secret unreadable*, so everyone with two-factor on must be reset, and everyone is signed out: keep the key.
+
+**Not here yet.** A QR code at setup (the key and the link are shown; a QR is a small follow-up), personal access tokens (so the AI
+client can sign in as a person; until then use the default mode for it), email password reset, and a team structure (so a manager sees
+only their reports). Failure counters live in memory, so a restart clears them.
 
 ### Connect an AI client (MCP)
 

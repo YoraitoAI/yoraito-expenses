@@ -40,10 +40,13 @@ import threading
 import time
 import unicodedata
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from yoraito_core.crypto import EnvelopeCipher
+
+from . import totp
 from .policy import ADMIN, EMPLOYEE, ROLES
 
 SCRYPT = {"n": 2 ** 15, "r": 8, "p": 1, "dklen": 32}  # about 32 MiB and 100 ms: enough to make guessing expensive
@@ -53,6 +56,9 @@ USER_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 LOCK_AFTER, LOCK_BASE, LOCK_MAX = 5, 15 * 60, 24 * 3600
 SESSION_ABSOLUTE, SESSION_IDLE, MAX_SESSIONS = 12 * 3600, 2 * 3600, 10
 TOUCH_EVERY = 60  # last-seen is written at most this often, so reading a page is not a disk write
+CHALLENGE_TTL, CHALLENGE_ATTEMPTS, MAX_CHALLENGES = 5 * 60, 5, 1000  # the second step of signing in
+RECOVERY_CODES = 10
+RECOVERY_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L: they are read aloud and copied by hand
 TRACKED_NAMES = 10_000  # failure counters for names that do not exist are bounded, so they cannot grow without limit
 
 # The commonest passwords that satisfy a bare length rule, plus trivial patterns. This is a floor, not a breach check.
@@ -82,10 +88,27 @@ class User:
     disabled: bool
     must_change_password: bool
     created_at: float
+    mfa_enabled: bool = False
+    mfa_required: bool = False  # their roles require two-factor sign-in
+    recovery_remaining: int = 0
 
     def public(self) -> dict:
         return {"user_id": self.user_id, "display_name": self.display_name or self.user_id, "roles": list(self.roles),
-                "disabled": self.disabled, "must_change_password": self.must_change_password}
+                "disabled": self.disabled, "must_change_password": self.must_change_password, "mfa_enabled": self.mfa_enabled,
+                "mfa_required": self.mfa_required, "recovery_codes_remaining": self.recovery_remaining}
+
+
+def new_recovery_codes(count: int = RECOVERY_CODES) -> list[str]:
+    """One-time codes for when the phone is lost: 10 characters (about 49 bits) from a CSPRNG, shown as ABCDE-FGHJK."""
+    out = []
+    for _ in range(count):
+        raw = "".join(secrets.choice(RECOVERY_ALPHABET) for _ in range(10))
+        out.append(f"{raw[:5]}-{raw[5:]}")
+    return out
+
+
+def normalise_recovery(text: str) -> str:
+    return "".join(str(text).split()).replace("-", "").upper()
 
 
 def _b64(data: bytes) -> str:
@@ -213,7 +236,8 @@ class _FileLock:
 
 class UserStore:
     def __init__(self, directory: Path, pepper: Callable[[], bytes] | bytes, clock: Callable[[], float] = time.time,
-                 audit: Callable[[str, str, str, dict], None] | None = None) -> None:
+                 audit: Callable[[str, str, str, dict], None] | None = None, cipher: EnvelopeCipher | None = None,
+                 mfa_required_roles: Iterable[str] = (), mfa_issuer: str = "Yoraito Expenses") -> None:
         self.users_path, self.sessions_path = Path(directory) / "users.json", Path(directory) / "sessions.json"
         self._pepper = pepper if callable(pepper) else (lambda: pepper)
         self._clock = clock
@@ -223,7 +247,12 @@ class UserStore:
         self._dummy = hash_password("not-a-real-password-" + secrets.token_hex(8))  # so an unknown name costs a hash too
         self._cache: tuple[int, dict] | None = None
         self._sessions: dict | None = None
+        self._sessions_seen: int | None = None  # the session file's timestamp when it was last read or written here
         self._touched: dict[str, float] = {}
+        self._cipher = cipher  # None: two-factor is unavailable (its secrets are never stored unencrypted)
+        self._mfa_required = frozenset(r.strip().lower() for r in mfa_required_roles if r.strip())
+        self._mfa_issuer = mfa_issuer
+        self._challenges: OrderedDict[str, dict] = OrderedDict()
 
     # ── files ───────────────────────────────────────────────────────────────────────────────────────────────────
     def _read_users(self) -> dict:
@@ -246,22 +275,35 @@ class UserStore:
             self._cache = None
             return result
 
+    def _sessions_stamp(self) -> int | None:
+        try:
+            return _retry(lambda: self.sessions_path.stat().st_mtime_ns)
+        except FileNotFoundError:
+            return None
+
     def _read_sessions(self) -> dict:
-        if self._sessions is None:
+        """The live sessions, re-read when the file changed: ``yoraito-expenses user ...`` (another process) can end sessions
+        while the daemon runs, and the daemon must then stop honouring them rather than serve a stale copy."""
+        stamp = self._sessions_stamp()
+        if self._sessions is None or stamp != self._sessions_seen:
             try:
                 self._sessions = json.loads(_retry(lambda: self.sessions_path.read_text(encoding="utf-8"))).get("sessions", {})
             except (FileNotFoundError, ValueError):
                 self._sessions = {}
+            self._sessions_seen = stamp
         return self._sessions
 
     def _flush_sessions(self) -> None:
         _atomic_write(self.sessions_path, {"version": 1, "sessions": self._read_sessions()})
+        self._sessions_seen = self._sessions_stamp()
 
     # ── accounts ────────────────────────────────────────────────────────────────────────────────────────────────
-    @staticmethod
-    def _user(user_id: str, rec: dict) -> User:
+    def _user(self, user_id: str, rec: dict) -> User:
+        mfa = rec.get("mfa") or {}
+        enabled = bool(mfa.get("enabled"))
         return User(user_id, rec.get("display_name", ""), tuple(rec["roles"]), bool(rec.get("disabled")),
-                    bool(rec.get("must_change_password")), float(rec.get("created_at", 0)))
+                    bool(rec.get("must_change_password")), float(rec.get("created_at", 0)), enabled,
+                    bool(self._mfa_required & set(rec["roles"])), len(mfa.get("recovery", [])) if enabled else 0)
 
     def get(self, user_id: str) -> User | None:
         with self._lock:
@@ -418,18 +460,221 @@ class UserStore:
             if wait:
                 raise AuthError("locked", f"Too many failed attempts. Try again in {max(1, wait // 60)} minute(s), or ask an administrator.", wait)
             raise AuthError("invalid_credentials", "That user name and password do not match.")
-        with self._lock:
-            self._failures.pop(name, None)
+        if not (rec.get("mfa") or {}).get("enabled"):
+            # A right password ends the failure count only when that is the whole sign-in. With two-factor on it is half of it:
+            # clearing here would let someone who knows the password guess codes forever (five guesses, re-enter the password,
+            # five more), so the count is cleared only when the code is right too (see complete_challenge).
+            with self._lock:
+                self._failures.pop(name, None)
         if needs_rehash(rec["password"]):  # the cost was raised since this hash was made: upgrade it while we have the password
             new = hash_password(password)
             self._mutate_users(lambda data: data["users"][name].__setitem__("password", new))
         return self._user(name, rec)
 
+    # ── two-factor ──────────────────────────────────────────────────────────────────────────────────────────────
+    @staticmethod
+    def _aad(user_id: str) -> bytes:
+        return b"yoraito-expenses/mfa/" + user_id.encode("utf-8")
+
+    def _seal(self, user_id: str, secret: bytes) -> dict:
+        """The TOTP secret, encrypted (AES-256-GCM) and bound to this account, so it can neither be read from a copy of the
+        file nor moved to another account."""
+        if self._cipher is None:
+            raise AuthError("mfa_unavailable", "Two-factor sign-in is not available on this install.")
+        return self._cipher.encrypt(secret, aad=self._aad(user_id))
+
+    def _unseal(self, user_id: str, envelope: dict) -> bytes:
+        if self._cipher is None:
+            raise AuthError("mfa_unavailable", "Two-factor sign-in is not available on this install.")
+        try:
+            return self._cipher.decrypt(envelope, aad=self._aad(user_id))
+        except Exception:  # noqa: BLE001 - a changed install key, a moved or damaged secret: all the same to the person
+            raise AuthError("mfa_unreadable", "This account's two-factor secret cannot be read (the install key changed?). "
+                                              "An administrator must reset two-factor for it.") from None
+
+    def _recovery_digest(self, code: str) -> str:
+        return hmac.new(self._pepper(), b"recovery:" + normalise_recovery(code).encode("utf-8"), hashlib.sha256).hexdigest()
+
+    def mfa_enabled(self, user_id: str) -> bool:
+        user = self.get(user_id)
+        return bool(user and user.mfa_enabled)
+
+    def mfa_begin(self, user_id: str) -> dict:
+        """Start enrolling: a fresh secret, kept (encrypted) as *pending* until a code from the app proves it works. Returns
+        what the person needs to add it to their authenticator app: the secret as text and the otpauth link."""
+        name = valid_user_id(user_id)
+        secret = totp.new_secret()
+        sealed = self._seal(name, secret)
+
+        def change(data: dict) -> None:
+            rec = data["users"].get(name)
+            if rec is None:
+                raise AuthError("no_such_user", f"No account named {name}.")
+            if (rec.get("mfa") or {}).get("enabled"):
+                raise AuthError("mfa_enabled", "Two-factor sign-in is already on for this account.")
+            rec["mfa_pending"] = {"secret": sealed, "created_at": self._clock()}
+
+        self._mutate_users(change)
+        return {"secret": totp.to_base32(secret), "uri": totp.otpauth_uri(self._mfa_issuer, name, secret), "issuer": self._mfa_issuer}
+
+    def mfa_enable(self, user_id: str, code: str) -> list[str]:
+        """Finish enrolling with a code from the app. Turns two-factor on and returns the one-time recovery codes (shown once)."""
+        name = valid_user_id(user_id)
+        codes = new_recovery_codes()
+        hashes = [self._recovery_digest(c) for c in codes]
+
+        def change(data: dict):
+            rec = data["users"].get(name)
+            pending = (rec or {}).get("mfa_pending")
+            if not pending:
+                raise AuthError("mfa_not_started", "Start two-factor setup first.")
+            secret = self._unseal(name, pending["secret"])
+            step = totp.verify(secret, code, self._clock())
+            if step is None:
+                return None
+            rec["mfa"] = {"enabled": True, "secret": pending["secret"], "last_step": step, "recovery": hashes, "enrolled_at": self._clock()}
+            del rec["mfa_pending"]
+            return True
+
+        if not self._mutate_users(change):
+            raise AuthError("invalid_code", "That code is not right. Check the clock on your phone and try the next one.")
+        self._audit("user.mfa_enabled", name, name, {})
+        return codes
+
+    def _second_factor(self, name: str, code: str) -> tuple[str, int | None] | None:
+        """Check a code against the account, atomically: ``("totp", None)``, ``("recovery", codes left)`` or None.
+
+        Done under the account-file lock, so two sign-ins racing with the same code cannot both succeed (replay), and a
+        recovery code is removed in the same step that accepts it."""
+        def change(data: dict):
+            rec = data["users"].get(name)
+            mfa = (rec or {}).get("mfa")
+            if not rec or rec.get("disabled") or not mfa or not mfa.get("enabled"):
+                return None
+            step = totp.verify(self._unseal(name, mfa["secret"]), code, self._clock(), int(mfa.get("last_step", -1)))
+            if step is not None:
+                mfa["last_step"] = step
+                return ("totp", None)
+            if normalise_recovery(code) and len(normalise_recovery(code)) == 10:
+                wanted, hit = self._recovery_digest(code), None
+                for stored in mfa.get("recovery", []):  # every one is compared, in constant time, with no early exit
+                    if hmac.compare_digest(stored, wanted):
+                        hit = stored
+                if hit is not None:
+                    mfa["recovery"].remove(hit)
+                    return ("recovery", len(mfa["recovery"]))
+            return None
+
+        return self._mutate_users(change)
+
+    def begin_challenge(self, user_id: str) -> str:
+        """The second step of signing in, after the password was right: a short-lived token the code must come back with."""
+        token, now = secrets.token_urlsafe(32), self._clock()
+        with self._lock:
+            for digest in [d for d, c in self._challenges.items() if c["expires"] <= now]:
+                del self._challenges[digest]
+            while len(self._challenges) >= MAX_CHALLENGES:
+                self._challenges.popitem(last=False)
+            self._challenges[self._digest("challenge:" + token)] = {"user": user_id, "expires": now + CHALLENGE_TTL, "attempts": 0}
+        return token
+
+    def complete_challenge(self, token: str, code: str) -> tuple[User, str]:
+        """The account and how it proved itself (``totp`` or ``recovery``), or an :class:`AuthError`.
+
+        A wrong code counts against the same name-level lockout as a wrong password, and a challenge allows only a few tries,
+        so six digits cannot be ground through by guessing."""
+        digest, now = self._digest("challenge:" + (token or "")), self._clock()
+        with self._lock:
+            challenge = self._challenges.get(digest)
+            if challenge is None or challenge["expires"] <= now:
+                self._challenges.pop(digest, None)
+                raise AuthError("challenge_expired", "That sign-in timed out. Enter your password again.")
+            name = challenge["user"]
+            wait = self._locked_for(name)
+            if wait:
+                del self._challenges[digest]
+                raise AuthError("locked", f"Too many failed attempts. Try again in {max(1, wait // 60)} minute(s), or ask an administrator.", wait)
+        found = self._second_factor(name, code or "")
+        with self._lock:
+            if found is None:
+                challenge["attempts"] += 1
+                self._record_failure(name, known=True)
+                wait = self._locked_for(name)
+                spent = bool(wait) or challenge["attempts"] >= CHALLENGE_ATTEMPTS
+                if spent:
+                    self._challenges.pop(digest, None)
+                if wait:
+                    raise AuthError("locked", f"Too many failed attempts. Try again in {max(1, wait // 60)} minute(s), or ask an administrator.", wait)
+                raise AuthError("invalid_code", "That code is not right." + (" Enter your password again to start over." if spent else ""))
+            self._challenges.pop(digest, None)
+            self._failures.pop(name, None)
+        user = self.get(name)
+        if user is None or user.disabled:
+            raise AuthError("invalid_credentials", "That user name and password do not match.")
+        if found[0] == "recovery":
+            self._audit("auth.recovery_used", name, name, {"remaining": found[1]})
+        return user, found[0]
+
+    def _password_and_code(self, user_id: str, password: str, code: str) -> str:
+        """Re-prove who is asking for a sensitive two-factor change: their password AND a current code. Returns the name."""
+        name = valid_user_id(user_id)
+        with self._lock:
+            rec = self._read_users()["users"].get(name)
+        if rec is None or not verify_password((password or "")[:ATTEMPT_LIMIT], rec["password"]):
+            raise AuthError("invalid_credentials", "The password is not right.")
+        if self._second_factor(name, code or "") is None:
+            raise AuthError("invalid_code", "That code is not right.")
+        return name
+
+    def mfa_disable(self, user_id: str, password: str, code: str) -> User:
+        """Turn two-factor off, with the password and a current code. Refused for roles that require it."""
+        name = valid_user_id(user_id)
+        user = self.get(name)
+        if user is not None and user.mfa_required:
+            raise AuthError("mfa_required", "Your role requires two-factor sign-in, so it cannot be turned off.")
+        self._password_and_code(name, password, code)
+
+        def change(data: dict) -> User:
+            data["users"][name].pop("mfa", None)
+            data["users"][name].pop("mfa_pending", None)
+            return self._user(name, data["users"][name])
+
+        result = self._mutate_users(change)
+        self._audit("user.mfa_disabled", name, name, {})
+        return result
+
+    def mfa_new_recovery_codes(self, user_id: str, password: str, code: str) -> list[str]:
+        """Replace the recovery codes (the old ones stop working). Needs the password and a current code."""
+        name = self._password_and_code(user_id, password, code)
+        codes = new_recovery_codes()
+        hashes = [self._recovery_digest(c) for c in codes]
+        self._mutate_users(lambda data: data["users"][name]["mfa"].__setitem__("recovery", hashes))
+        self._audit("user.recovery_regenerated", name, name, {})
+        return codes
+
+    def mfa_reset(self, user_id: str, *, by: str = "operator") -> User:
+        """An administrator (or the operator) clears someone's two-factor, for a lost phone and lost recovery codes. Ends their
+        sessions; they enrol again at their next sign-in if their role requires it."""
+        name = valid_user_id(user_id)
+
+        def change(data: dict) -> User:
+            rec = data["users"].get(name)
+            if rec is None:
+                raise AuthError("no_such_user", f"No account named {name}.")
+            rec.pop("mfa", None)
+            rec.pop("mfa_pending", None)
+            return self._user(name, rec)
+
+        user = self._mutate_users(change)
+        self.revoke_user(name)
+        self._audit("user.mfa_reset", name, by, {})
+        return user
+
     # ── sessions ────────────────────────────────────────────────────────────────────────────────────────────────
     def _digest(self, token: str) -> str:
         return hmac.new(self._pepper(), token.encode("utf-8"), hashlib.sha256).hexdigest()
 
-    def open_session(self, user_id: str) -> str:
+    def open_session(self, user_id: str, method: str = "password") -> str:
         """A new session for the account, always with a fresh token. Returns the token (shown once; only its hash is kept)."""
         token = secrets.token_urlsafe(32)
         now = self._clock()
@@ -442,7 +687,7 @@ class UserStore:
                 del sessions[digest]
             sessions[self._digest(token)] = {"user": user_id, "created": now, "last_seen": now, "expires": now + SESSION_ABSOLUTE}
             self._flush_sessions()
-        self._audit("auth.login", user_id, user_id, {"method": "password"})
+        self._audit("auth.login", user_id, user_id, {"method": method})
         return token
 
     def resolve(self, token: str | None) -> User | None:

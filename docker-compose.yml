@@ -13,6 +13,9 @@ services:
       # container on the same volume (the user command refuses to run while the daemon does):
       #   docker compose run --rm expenses yoraito-expenses user add NAME --role admin
       YORAITO_EXPENSES_AUTH: ${YORAITO_EXPENSES_AUTH:-headers}
+      # Roles required to use two-factor sign-in (default admin,finance,cfo; set empty to require it of nobody). Keep
+      # YORAITO_EXPENSES_KEY: two-factor secrets are encrypted with a key derived from it.
+      YORAITO_EXPENSES_MFA_REQUIRED_ROLES: ${YORAITO_EXPENSES_MFA_REQUIRED_ROLES-admin,finance,cfo}
       # Only when people reach it through an HTTPS proxy under a real name (see the README):
       YORAITO_EXPENSES_ALLOWED_HOSTS: ${YORAITO_EXPENSES_ALLOWED_HOSTS:-}
       YORAITO_EXPENSES_COOKIE_SECURE: ${YORAITO_EXPENSES_COOKIE_SECURE:-}

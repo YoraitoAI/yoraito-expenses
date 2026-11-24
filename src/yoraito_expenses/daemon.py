@@ -19,6 +19,7 @@ from fastapi import Body, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.background import BackgroundTask
 from yoraito_core import installkey
+from yoraito_core.crypto import EnvelopeCipher
 from yoraito_core.localapi import LocalGuard
 from yoraito_core.mcp.values import jsonable
 from yoraito_core.secretstore import KeyringSecretStore
@@ -84,13 +85,33 @@ def _install_key() -> Callable[[], str]:
     return install_key
 
 
+def mfa_required_roles(env: dict[str, str]) -> list[str]:
+    """Roles that must use two-factor sign-in (``YORAITO_EXPENSES_MFA_REQUIRED_ROLES``, comma separated). The default is the
+    roles that approve and pay (admin, finance, cfo); set it to an empty value to require it of nobody. An unknown role stops
+    startup rather than silently protecting nothing."""
+    raw = env.get("YORAITO_EXPENSES_MFA_REQUIRED_ROLES")
+    roles = ["admin", "finance", "cfo"] if raw is None else [r.strip().lower() for r in raw.split(",") if r.strip()]
+    unknown = [r for r in roles if r not in ROLES]
+    if unknown:
+        raise SystemExit(f"YORAITO_EXPENSES_MFA_REQUIRED_ROLES names unknown role(s): {', '.join(unknown)}. Roles are {', '.join(ROLES)}.")
+    return roles
+
+
 def default_user_store(svc: ExpenseService, install_key: Callable[[], str]) -> UserStore:
     """The account store for this install. Sessions are keyed from the install key, and every account change goes in the
     audit log (who did what, never a credential)."""
     def pepper() -> bytes:
         return hmac.new(install_key().encode("utf-8"), b"yoraito-expenses/session/v1", "sha256").digest()
 
-    return UserStore(data_root(), pepper, audit=lambda kind, subject, actor, payload: svc.log.append(kind, f"user:{subject}", actor, payload))
+    class MfaKey:
+        """The AES-256 key for two-factor secrets, derived from the install key (so a copy of the account file alone reveals
+        nothing). Changing the install key makes existing secrets unreadable; an administrator then resets two-factor."""
+
+        def key(self, key_id: str | None = None) -> tuple[str, bytes]:
+            return "mfa-1", hmac.new(install_key().encode("utf-8"), b"yoraito-expenses/mfa/v1", "sha256").digest()
+
+    return UserStore(data_root(), pepper, audit=lambda kind, subject, actor, payload: svc.log.append(kind, f"user:{subject}", actor, payload),
+                     cipher=EnvelopeCipher(MfaKey()), mfa_required_roles=mfa_required_roles(dict(os.environ)))
 
 
 _HOST = re.compile(r"^(\[[0-9a-f:]+\]|[a-z0-9][a-z0-9.-]*)(:\d{1,5})?$")
@@ -573,7 +594,7 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         extra = allowed_hosts(dict(os.environ))
         webauth.add_ui(app)
         guarded = auth_web.UserGuard(app, store=users, port=port, install_key=install_key,
-                                     open_paths=("/api/health", "/", "/api/auth/mode", "/api/auth/login"), open_prefixes=("/assets/",))
+                                     open_paths=("/api/health", "/", "/api/auth/mode", "/api/auth/login", "/api/auth/mfa"), open_prefixes=("/assets/",))
         guarded.hosts |= set(extra)
         guarded.origins |= {f"{scheme}://{h}" for h in extra for scheme in ("http", "https")}
         return guarded  # type: ignore[return-value]
