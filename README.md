@@ -465,6 +465,28 @@ stored secret unreadable*, so everyone with two-factor on must be reset, and eve
 client can sign in as a person; until then use the default mode for it), email password reset, and a team structure (so a manager sees
 only their reports). Failure counters live in memory, so a restart clears them.
 
+## Receipts by email
+
+Forward a receipt to a mailbox the daemon reads over IMAP, and it arrives as your upload, scanned, ready to confirm. Off unless
+`YORAITO_EXPENSES_IMAP_HOST` is set. Settings (all `YORAITO_EXPENSES_IMAP_...`): `HOST`, `USER`, `PASSWORD`, `SENDERS`
+(`alice@example.com=alice,bob@example.com=bob`: who may send, and whose account it lands in), optional `PORT` (993), `FOLDER`
+(INBOX), `INTERVAL` (seconds, default 300, minimum 30), `REQUIRE_AUTH` (default on). TLS is required except on localhost.
+
+It is built for an inbox anyone can write to:
+
+- **Read only.** The folder is opened read-only and messages are fetched with `BODY.PEEK`: nothing is deleted, moved or marked read.
+- **Only known senders**, and by default only mail the provider marked `dkim=pass` or `dmarc=pass` in `Authentication-Results`.
+  That header is your mail provider's word: use one that discards a forged copy (the large ones do). Anything else stores nothing,
+  sends no reply (so it cannot be used to bounce mail at someone), and is recorded as rejected.
+- **Only real receipts.** PNG, JPEG, WebP and PDF attachments, identified by their bytes, at most 5 a message and the usual size cap.
+  Message text, HTML and links are never read or followed.
+- **Never an expense by itself.** The receipt is the sender's upload and is scanned; they confirm what it becomes.
+- **Every message accounted for.** Each is processed once (Message-ID, and each file by SHA-256), and `GET /api/mailbox` lists every
+  message seen and what happened to it (finance and admin see all; everyone else, their own). A mailbox that is down is retried.
+
+Not built yet: a screen for the list (the endpoint is there), OAuth for Gmail or Microsoft 365 (use an app password or a mailbox
+you control), and receipts in the message body rather than attached.
+
 ### Connect an AI client (MCP)
 
 ```bash

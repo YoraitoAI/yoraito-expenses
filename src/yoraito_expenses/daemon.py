@@ -25,7 +25,7 @@ from yoraito_core.mcp.values import jsonable
 from yoraito_core.secretstore import KeyringSecretStore
 from yoraito_core.storage import SnapshotStore
 
-from . import __version__, activity, auth_web, evidence, export, notify, receipts, reports, snapshots, visibility, webauth
+from . import __version__, activity, auth_web, evidence, export, mailbox as mailbox_mod, notify, receipts, reports, snapshots, visibility, webauth
 from .capture import ScanService, review
 from .duplicates import find_duplicates
 from .events import EventLog
@@ -142,7 +142,7 @@ def default_service() -> ExpenseService:
 
 
 def create_app(service: ExpenseService | None = None, *, port: int | None = None, guard: bool = True,
-               scans: ScanService | None = None, users: UserStore | None = None) -> FastAPI:
+               scans: ScanService | None = None, users: UserStore | None = None, mailbox=None) -> FastAPI:
     svc = service or default_service()
     scans = scans or ScanService()
     app = FastAPI(title="yoraito-expenses", version=__version__)
@@ -497,6 +497,16 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
             reply["hidden_duplicates"] = len(found) - len(reply["duplicates"])
         return reply
 
+    @app.get("/api/mailbox")
+    def mailbox_ledger(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Every message the receipts mailbox has looked at. Finance and admin see all of it; everyone else, only their own."""
+        if mailbox is None:
+            return {"enabled": False, "entries": []}
+        viewer = _viewer(x_yoraito_user, x_yoraito_roles)
+        everyone = viewer is None or bool(roles_of(viewer) & {"finance", "cfo", "admin"})
+        return {"enabled": True, "last_error": mailbox.last_error,
+                "entries": mailbox.ledger(None if everyone else viewer.user_id)}
+
     @app.get("/api/receipts/{sha256}/scan")
     def receipt_scan(sha256: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
         if receipts.find(sha256) is None or not receipt_readable(_viewer(x_yoraito_user, x_yoraito_roles), sha256):
@@ -610,8 +620,18 @@ def run(host: str = "127.0.0.1", port: int = 8787) -> None:
     import uvicorn
 
     svc = default_service()
+    scans = ScanService()
+    mailbox = None
+    box = mailbox_mod.from_env(dict(os.environ))
+    if box is not None:
+        def record(user: str, stored) -> None:  # a forwarded receipt is that person's upload, scanned, never an expense
+            if user not in {e["actor"] for e in svc.log.read(stored.sha256) if e["type"] == "receipt.uploaded"}:
+                svc.log.append("receipt.uploaded", stored.sha256, user, {})
+            scans.submit(stored)
+        mailbox = mailbox_mod.Mailbox(box, data_root() / "mailbox-state.json", record)
+        mailbox.start()
     # Only when a webhook is configured; otherwise nothing is sent and no thread runs. A bad setting stops startup here.
     notifier = notify.from_env(dict(os.environ), data_root() / "notify-state.json")
     if notifier is not None:
         notifier.start(lambda: (svc.log.read(), svc.all()))
-    uvicorn.run(create_app(svc, port=port), host=host, port=port)
+    uvicorn.run(create_app(svc, port=port, scans=scans, mailbox=mailbox), host=host, port=port)
