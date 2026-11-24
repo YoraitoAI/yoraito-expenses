@@ -182,7 +182,7 @@ def default_service() -> ExpenseService:
 
 def create_app(service: ExpenseService | None = None, *, port: int | None = None, guard: bool = True,
                scans: ScanService | None = None, assistant: ai_assist.Assistant | None = None,
-               users: UserStore | None = None) -> FastAPI:
+               users: UserStore | None = None, mailbox=None) -> FastAPI:
     svc = service or default_service()
     scans = scans or ScanService()
     app = FastAPI(title="yoraito-expenses", version=__version__)
