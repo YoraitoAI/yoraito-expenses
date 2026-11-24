@@ -196,7 +196,7 @@ def test_delegations_are_in_the_audit_trail_and_the_log_stays_intact(svc):
 def test_delegation_api(svc):
     c = TestClient(create_app(svc, guard=False))
     mgr = {"X-Yoraito-User": "bob", "X-Yoraito-Roles": "manager"}
-    today = date.today()
+    today = datetime.now(timezone.utc).date()  # the service judges "active" by the UTC date, whatever the local clock says
     body = {"delegate": "erin", "role": "manager", "start": today.isoformat(), "end": (today + timedelta(days=3)).isoformat()}
     r = c.post("/api/delegations", headers=mgr, json=body)
     assert r.status_code == 200 and r.json()["status"] == "active" and r.json()["delegator"] == "bob"

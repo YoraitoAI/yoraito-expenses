@@ -18,7 +18,7 @@ from starlette.background import BackgroundTask
 from yoraito_core.aiboundary import PolicyError as AiPolicyError
 from yoraito_core.llm import LLMError
 from yoraito_core import installkey
-from yoraito_core.localapi import LocalGuard
+from yoraito_core.localapi import LocalGuard, loopback_hosts, loopback_origins
 from yoraito_core.mcp.values import jsonable
 from yoraito_core.secretstore import KeyringSecretStore
 from yoraito_core.storage import SnapshotStore
@@ -68,6 +68,26 @@ def _assistant_from_env() -> ai_assist.Assistant | None:
     except ai_assist.AiConfigError as exc:
         raise SystemExit(str(exc)) from None
     return ai_assist.Assistant(ai_assist.build_llm(settings, dict(os.environ)), settings) if settings else None
+
+
+def public_port(listening: int, env: dict[str, str] | None = None) -> int:
+    """The port the browser uses to reach the daemon: its own, unless it is published on another one.
+
+    The loopback guard accepts only ``127.0.0.1:<port>`` (and ``localhost``, ``[::1]``) as the Host, which is what stops a
+    web page on another site from reaching the daemon through DNS rebinding. In a container the port the daemon listens
+    on (8787) can differ from the one published on the host (say 8800, after a clash), and the browser's Host then names
+    the published one. ``YORAITO_EXPENSES_PUBLIC_PORT`` says which. The daemon then accepts **both** loopback ports: the
+    published one for the browser, and its own for tools inside the container (the healthcheck, and ``docker exec ...
+    yoraito-expenses open``), which reach it on the port it listens on. Neither adds a name: only the loopback names are
+    ever allowed, so a page on another site is refused either way. A value that is not a port stops startup instead of
+    being ignored.
+    """
+    raw = ((env if env is not None else os.environ).get("YORAITO_EXPENSES_PUBLIC_PORT") or "").strip()
+    if not raw:
+        return listening
+    if not raw.isdigit() or not 1 <= int(raw) <= 65535:
+        raise SystemExit(f"YORAITO_EXPENSES_PUBLIC_PORT must be a port number from 1 to 65535, not {raw!r}")
+    return int(raw)
 
 
 def default_service() -> ExpenseService:
@@ -482,8 +502,13 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
     webauth.add_session_routes(app, install_key)
     webauth.add_ui(app)
     # The interface's own files are public code with no data; every /api/ call still needs the key or the cookie.
-    return LocalGuard(app, port=port, install_key=install_key,  # type: ignore[return-value]
-                      open_paths=("/api/health", "/", "/login"), open_prefixes=("/assets/",))
+    guarded = LocalGuard(app, port=port, install_key=install_key,
+                         open_paths=("/api/health", "/", "/login"), open_prefixes=("/assets/",))
+    published = public_port(port)
+    if published != port:  # reached on another host port: accept that loopback name too, alongside the listening one
+        guarded.hosts |= loopback_hosts(published)
+        guarded.origins |= loopback_origins(published)
+    return guarded  # type: ignore[return-value]
 
 
 def run(host: str = "127.0.0.1", port: int = 8787) -> None:

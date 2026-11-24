@@ -401,7 +401,7 @@ yoraito-expenses serve          # daemon on 127.0.0.1:8787; the per-install key 
 yoraito-expenses verify         # check the audit trail's hash chain
 ```
 
-Docker (loopback only, key from the environment):
+Docker (loopback only, key from the environment; `YORAITO_EXPENSES_PORT=8800` publishes it on another port):
 
 ```bash
 YORAITO_EXPENSES_KEY=$(python -c "import secrets;print(secrets.token_urlsafe(32))") docker compose up --build
