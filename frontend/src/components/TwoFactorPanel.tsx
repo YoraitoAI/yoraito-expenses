@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { AuthFailure, type MfaSetup, type SessionUser, codeKind, groupSecret, mfaDisable, mfaEnable, mfaNewRecoveryCodes, mfaSetup, recoveryCodesText } from "../auth";
 import { btn, btnPrimary, card, input, label, notice } from "../ui/styles";
+import { QrCode } from "./QrCode";
 
 type Step = { kind: "idle" } | { kind: "setup"; setup: MfaSetup } | { kind: "codes"; codes: string[]; heading: string };
 
@@ -132,7 +133,9 @@ export function TwoFactorPanel({ user, forced = false, onChanged, onSignOut }: P
         <form onSubmit={finish} className={`${card} grid gap-4 p-5`} aria-label="Finish two-factor setup">
           <ol className="grid list-decimal gap-2 pl-5 text-sm">
             <li>
-              In your authenticator app, add an account and enter this key (or open <a className="text-action underline" href={step.setup.uri}>this link</a> on your phone):
+              In your authenticator app, add an account and scan this code:
+              <span className="my-2 block"><QrCode text={step.setup.uri} label="QR code for your authenticator app" /></span>
+              Or enter this key by hand (or open <a className="text-action underline" href={step.setup.uri}>this link</a> on your phone):
               <code className="mt-1 block break-all rounded bg-faint p-2 font-mono text-base tracking-wider">{groupSecret(step.setup.secret)}</code>
             </li>
             <li>Type the 6-digit code the app shows now.</li>

@@ -450,8 +450,8 @@ computer without secure cookies stops startup, because a session cookie that cou
 **Two-factor sign-in.** A second step when signing in: a 6-digit code from any authenticator app (Google Authenticator, Microsoft
 Authenticator, 1Password, Authy), standard TOTP (RFC 6238). Anyone can turn it on from their account page; **roles that approve and
 pay (admin, finance, CFO) are required to**, and until they have set it up they can do nothing else. Change that with
-`YORAITO_EXPENSES_MFA_REQUIRED_ROLES` (comma separated; set it empty to require it of nobody). Setup shows the key to type into the app
-(or a link to open on the phone) and then **10 one-time recovery codes, shown once**, for a lost phone. The password alone never
+`YORAITO_EXPENSES_MFA_REQUIRED_ROLES` (comma separated; set it empty to require it of nobody). Setup shows a QR code to scan (drawn in your browser, so the secret is
+never sent anywhere to be drawn), the key to type into the app, or a link to open on the phone and then **10 one-time recovery codes, shown once**, for a lost phone. The password alone never
 opens a session for an account that has it: it earns a short-lived challenge that only a correct code redeems, a code works once
 (a code just used, or seen over a shoulder, is worthless), and wrong codes count against the same lockout as wrong passwords.
 Secrets are stored encrypted (AES-256-GCM, bound to the account, keyed from the install key), never in the clear; recovery codes only as
