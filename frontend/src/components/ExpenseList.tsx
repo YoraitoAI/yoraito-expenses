@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, download } from "../api";
-import { canExportEvidence, evidenceUrl, exportUrl } from "../exports";
+import { canExportEvidence, evidenceUrl, exportUrl, pdfUrl } from "../exports";
 import { formatDate, formatMoney } from "../format";
 import type { Identity } from "../identity";
 import { type Expense, STATUSES } from "../types";
@@ -11,6 +11,7 @@ import { SummaryStrip } from "./SummaryStrip";
 export function ExpenseList({ identity }: { identity: Identity }) {
   const [status, setStatus] = useState("");
   const [packing, setPacking] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const [rows, setRows] = useState<Expense[] | null>(null);
   const [error, setError] = useState("");
 
@@ -43,6 +44,20 @@ export function ExpenseList({ identity }: { identity: Identity }) {
           <a className={btn} href={exportUrl(status, "xlsx")} download="expenses.xlsx">
             Export Excel
           </a>
+          <button
+            className={btn}
+            disabled={printing || !identity.user.trim()}
+            title={canExportEvidence(identity) ? "A printable PDF with these expenses, totals and the receipt images" : "A printable PDF with these expenses and totals"}
+            onClick={() => {
+              setPrinting(true);
+              setError("");
+              download(pdfUrl(status, identity), identity, "expense-report.pdf")
+                .catch((e: Error) => setError(e.message))
+                .finally(() => setPrinting(false));
+            }}
+          >
+            {printing ? "Preparing…" : "Export PDF"}
+          </button>
           {canExportEvidence(identity) && (
             <button
               className={btn}
