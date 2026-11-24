@@ -2,7 +2,7 @@
 // values, checking the form, and building the request. OCR only ever *suggests* (docs/decisions.md D6): every
 // field is shown to the person, with how sure the engines were, and nothing is submitted without their say-so.
 
-export const FIELDS = ["vendor", "date", "amount", "currency", "category_id", "description", "department", "project_id", "fx_rate"] as const;
+export const FIELDS = ["vendor", "date", "amount", "currency", "category_id", "description", "department", "project_id", "trip_id", "fx_rate"] as const;
 export type Field = (typeof FIELDS)[number];
 export type FormValues = Record<Field, string>;
 export type Confidence = "high" | "medium" | "low";
@@ -38,7 +38,7 @@ export interface Prefill {
 }
 
 export const emptyForm = (): FormValues => ({
-  vendor: "", date: "", amount: "", currency: "", category_id: "", description: "", department: "", project_id: "", fx_rate: "",
+  vendor: "", date: "", amount: "", currency: "", category_id: "", description: "", department: "", project_id: "", trip_id: "", fx_rate: "",
 });
 
 // The form's field -> the OCR suggestion it comes from.
@@ -94,7 +94,7 @@ export function toPayload(form: FormValues, baseCurrency: string, receiptSha256:
   const payload: Record<string, string> = {
     vendor: form.vendor.trim(), date: form.date, amount: form.amount.trim(), currency,
   };
-  for (const field of ["category_id", "description", "department", "project_id"] as const) {
+  for (const field of ["category_id", "description", "department", "project_id", "trip_id"] as const) {
     if (form[field].trim()) payload[field] = form[field].trim();
   }
   if (currency !== baseCurrency.toUpperCase()) payload.fx_rate = form.fx_rate.trim();

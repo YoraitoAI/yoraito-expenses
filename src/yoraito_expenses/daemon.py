@@ -15,19 +15,20 @@ from collections.abc import Callable
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
-from fastapi import Body, FastAPI, File, Header, HTTPException, Query, UploadFile
+from fastapi import Body, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.background import BackgroundTask
 from yoraito_core import installkey
 from yoraito_core.crypto import EnvelopeCipher
-from yoraito_core.localapi import LocalGuard, loopback_hosts, loopback_origins
+from yoraito_core.localapi import LocalGuard, loopback_hosts, loopback_origins, loopback_hosts, loopback_origins
 from yoraito_core.aiboundary import PolicyError as AiPolicyError
 from yoraito_core.llm import LLMError
 from yoraito_core.mcp.values import jsonable
 from yoraito_core.secretstore import KeyringSecretStore
 from yoraito_core.storage import SnapshotStore
 
-from . import __version__, activity, ai_assist, auth_web, evidence, export, notify, receipts, report_pdf, reports, snapshots, visibility, webauth
+from . import __version__, activity, ai_assist, auth_web, cards, evidence, export, journals as journals_mod, mailbox as mailbox_mod, notify, receipts, report_pdf, reports, snapshots, visibility, webauth
+from . import trips as trips_mod
 from .capture import ScanService, review
 from .duplicates import find_duplicates
 from .events import EventLog
@@ -156,6 +157,23 @@ def public_port(listening: int, env: dict[str, str] | None = None) -> int:
     return int(raw)
 
 
+def _assistant_from_env() -> ai_assist.Assistant | None:
+    try:
+        settings = ai_assist.settings_from_env(dict(os.environ))
+    except ai_assist.AiConfigError as exc:
+        raise SystemExit(str(exc)) from None
+    return ai_assist.Assistant(ai_assist.build_llm(settings, dict(os.environ)), settings) if settings else None
+
+
+def public_port(listening: int, env: dict[str, str] | None = None) -> int:
+    raw = ((env if env is not None else os.environ).get("YORAITO_EXPENSES_PUBLIC_PORT") or "").strip()
+    if not raw:
+        return listening
+    if not raw.isdigit() or not 1 <= int(raw) <= 65535:
+        raise SystemExit(f"YORAITO_EXPENSES_PUBLIC_PORT must be a port number from 1 to 65535, not {raw!r}")
+    return int(raw)
+
+
 def default_service() -> ExpenseService:
     """The service over this install's event log, with the policy taken from the environment."""
     return ExpenseService(EventLog(events_path()), _policy_from_env(),
@@ -164,7 +182,7 @@ def default_service() -> ExpenseService:
 
 def create_app(service: ExpenseService | None = None, *, port: int | None = None, guard: bool = True,
                scans: ScanService | None = None, assistant: ai_assist.Assistant | None = None,
-               users: UserStore | None = None) -> FastAPI:
+               users: UserStore | None = None, mailbox=None) -> FastAPI:
     svc = service or default_service()
     scans = scans or ScanService()
     app = FastAPI(title="yoraito-expenses", version=__version__)
@@ -276,7 +294,7 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
             exp = svc.create(actor, body["amount"], body["currency"], body["vendor"], date.fromisoformat(body["date"]),
                              category_id=body.get("category_id"), description=body.get("description", ""),
                              department=body.get("department"), project_id=body.get("project_id"),
-                             fx_rate=body.get("fx_rate"), splits=body.get("splits"),
+                             trip_id=body.get("trip_id"), fx_rate=body.get("fx_rate"), splits=body.get("splits"),
                              receipt_sha256=sha, ocr_result=ocr_result)
         except KeyError as exc:
             raise HTTPException(422, f"missing field: {exc.args[0]}") from None
@@ -342,6 +360,48 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
             raise HTTPException(501, str(exc)) from None
         return Response(body, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": 'attachment; filename="expenses.xlsx"'})
+
+    def _accounting_only(user: str | None, roles: str | None) -> None:
+        # Checked against the caller's roles in either mode: journals are money, so even the claimed-identity mode asks.
+        if not (roles_of(_actor(user, roles)) & svc.ACCOUNTING_ROLES):
+            raise PolicyError("only finance can use the accounting journals")
+
+    def _payable() -> str | None:
+        return (os.environ.get("YORAITO_GL_PAYABLE") or "").strip() or None
+
+    @app.get("/api/journals")
+    def list_journals(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Past journals, and what is waiting to go into the next one (finance only)."""
+        _accounting_only(x_yoraito_user, x_yoraito_roles)
+        payable = _payable()
+        waiting, skipped = svc.journal_ready(payable or "unset")
+        past = sorted(svc.journals().values(), key=lambda j: (j["created_at"], j["journal_id"]), reverse=True)
+        return jsonable({"payable_account": payable, "formats": list(journals_mod.FORMATS),
+                         "waiting": {"count": len(waiting), "total": sum((Decimal(ln["debit"]) for e in waiting for ln in e["lines"]), Decimal(0))},
+                         "skipped": skipped, "journals": [{k: v for k, v in j.items() if k != "entries"} for j in past]})
+
+    @app.post("/api/journals")
+    def create_journal(body: dict = Body(...), x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Put every approved expense not yet exported into a new journal. Each expense goes into one journal, once."""
+        try:
+            lo = date.fromisoformat(body["start"]) if body.get("start") else None
+            hi = date.fromisoformat(body["end"]) if body.get("end") else None
+        except ValueError:
+            raise HTTPException(422, "start and end must be dates like 2026-11-30") from None
+        return jsonable(svc.create_journal(_actor(x_yoraito_user, x_yoraito_roles), str(body.get("format", "csv")), _payable(), lo, hi))
+
+    @app.get("/api/journals/{journal_id}/download")
+    def download_journal(journal_id: str, date_format: str | None = None, x_yoraito_user: str | None = Header(None),
+                         x_yoraito_roles: str | None = Header(None)):
+        _accounting_only(x_yoraito_user, x_yoraito_roles)
+        found = svc.journals().get(journal_id)
+        if found is None:
+            raise NotFound(f"no journal {journal_id}")
+        text = journals_mod.render(found, found["format"], date_format)
+        ext = {"csv": "csv", "xero": "csv", "quickbooks": "iif"}[found["format"]]
+        return Response(("\ufeff" + text if ext == "csv" else text).encode("utf-8"),
+                        media_type="text/csv; charset=utf-8" if ext == "csv" else "text/plain; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{journal_id}-{found["format"]}.{ext}"'})
 
     @app.get("/api/exports/report.pdf")
     def export_report_pdf(status: str | None = None, start: str | None = None, end: str | None = None,
@@ -433,6 +493,119 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
     def revoke_delegation(delegation_id: str, x_yoraito_user: str | None = Header(None),
                           x_yoraito_roles: str | None = Header(None)):
         return jsonable(svc.revoke_delegation(_actor(x_yoraito_user, x_yoraito_roles), delegation_id))
+
+    @app.get("/api/trips")
+    def list_trips(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Trips, newest first, each with what has been spent. A traveller sees their own; managers, finance, the CFO and admins
+        (who decide them) see all. Drafts are counted only for the traveller."""
+        viewer = _viewer(x_yoraito_user, x_yoraito_roles)
+        everyone = viewer is None or bool(roles_of(viewer) & trips_mod.APPROVERS)
+        everything = list(svc.all().values())
+        rows = []
+        for t in svc.trips().values():
+            if not everyone and t["owner"] != viewer.user_id:
+                continue
+            mine = viewer is None or t["owner"] == viewer.user_id
+            rows.append({**t, "summary": trips_mod.summarize(t, everything, owner_view=mine)})
+        rows.sort(key=lambda t: (t["start"], t["trip_id"]), reverse=True)
+        return jsonable(rows)
+
+    @app.post("/api/trips")
+    def request_trip(body: dict = Body(...), x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        try:
+            return jsonable(svc.request_trip(_actor(x_yoraito_user, x_yoraito_roles), str(body["name"]), str(body["destination"]),
+                                             date.fromisoformat(body["start"]), date.fromisoformat(body["end"]),
+                                             str(body.get("purpose") or ""), body.get("budget")))
+        except KeyError as exc:
+            raise HTTPException(422, f"missing field: {exc.args[0]}") from None
+
+    def _trip_visible(trip_id: str, user: str | None, roles: str | None) -> None:
+        viewer = _viewer(user, roles)
+        found = svc.trips().get(trip_id)
+        if found is None or (viewer is not None and not (roles_of(viewer) & trips_mod.APPROVERS) and found["owner"] != viewer.user_id):
+            raise NotFound(f"no trip {trip_id}")  # someone else's trip looks the same as one that does not exist
+
+    @app.post("/api/trips/{trip_id}/{action}")
+    def decide_trip(trip_id: str, action: str, body: dict = Body(default={}), x_yoraito_user: str | None = Header(None),
+                    x_yoraito_roles: str | None = Header(None)):
+        _trip_visible(trip_id, x_yoraito_user, x_yoraito_roles)
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
+        if action == "approve":
+            return jsonable(svc.decide_trip(actor, trip_id, True, str(body.get("comment", ""))))
+        if action == "reject":
+            return jsonable(svc.decide_trip(actor, trip_id, False, str(body.get("comment", ""))))
+        if action == "cancel":
+            return jsonable(svc.cancel_trip(actor, trip_id))
+        raise HTTPException(404, f"unknown action {action!r}")
+
+    def card_view(viewer: Actor | None, only: str | None = None) -> dict:
+        """Card lines as this viewer may see them."""
+        lines = svc.card_lines()
+        seeing_all = viewer is None or visibility.sees_payments(roles_of(viewer))
+        rows = [ln for ln in lines.values() if seeing_all or ln["cardholder"] == viewer.user_id]
+        everything = svc.all()
+        readable = scope(viewer, list(everything.values()))
+        taken = {ln["expense_id"] for ln in lines.values() if ln["expense_id"]}
+        out = []
+        for ln in sorted(rows, key=lambda r: (r["date"], r["line_id"]), reverse=True):
+            mine = [e for e in readable if e["owner"] == ln["cardholder"]]
+            out.append(cards.present(ln, everything, mine, taken))
+        counts = {k: sum(1 for r in out if r["state"] == k) for k in ("matched", "suggested", "unmatched", "dismissed", "credit")}
+        counts["missing_receipt"] = sum(1 for r in out if r["missing_receipt"])
+        return {"lines": jsonable(out), "counts": counts}
+
+    @app.get("/api/cards/lines")
+    def card_lines(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Card charges and what is left to do about each. Cardholders see their own; finance sees everyone's."""
+        return card_view(_viewer(x_yoraito_user, x_yoraito_roles))
+
+    @app.post("/api/cards/import")
+    async def import_card_statement(file: UploadFile = File(...), cardholder: str = Form(""), card_label: str = Form(""),
+                                    date_order: str = Form(""), charges: str = Form(""),
+                                    x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Finance imports a CSV or OFX statement for one cardholder. Charges already imported are skipped."""
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
+        data = await file.read(cards.MAX_BYTES + 1)
+        return svc.import_statement(actor, cardholder, data, card_label=card_label, filename=file.filename or "",
+                                    dayfirst={"day": True, "month": False}.get(date_order),
+                                    charges_negative={"negative": True, "positive": False}.get(charges))
+
+    def _line_visible(line_id: str, user: str | None, roles: str | None) -> None:
+        viewer = _viewer(user, roles)
+        found = svc.card_lines().get(line_id)
+        if found is None or (viewer is not None and not visibility.sees_payments(roles_of(viewer))
+                             and found["cardholder"] != viewer.user_id):
+            raise NotFound(f"no card line {line_id}")  # someone else's charge looks the same as one that does not exist
+
+    @app.post("/api/cards/lines/{line_id}/match")
+    def match_card_line(line_id: str, body: dict = Body(...), x_yoraito_user: str | None = Header(None),
+                        x_yoraito_roles: str | None = Header(None)):
+        _line_visible(line_id, x_yoraito_user, x_yoraito_roles)
+        viewer = _viewer(x_yoraito_user, x_yoraito_roles)
+        expense_id = str(body.get("expense_id", ""))
+        if viewer is not None and expense_id not in {e["id"] for e in scope(viewer, list(svc.all().values()))}:
+            raise NotFound(f"no expense {expense_id}")
+        svc.match_card_line(_actor(x_yoraito_user, x_yoraito_roles), line_id, expense_id)
+        return card_view(viewer)
+
+    @app.post("/api/cards/lines/{line_id}/unmatch")
+    def unmatch_card_line(line_id: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        _line_visible(line_id, x_yoraito_user, x_yoraito_roles)
+        svc.unmatch_card_line(_actor(x_yoraito_user, x_yoraito_roles), line_id)
+        return card_view(_viewer(x_yoraito_user, x_yoraito_roles))
+
+    @app.post("/api/cards/lines/{line_id}/dismiss")
+    def dismiss_card_line(line_id: str, body: dict = Body(...), x_yoraito_user: str | None = Header(None),
+                          x_yoraito_roles: str | None = Header(None)):
+        _line_visible(line_id, x_yoraito_user, x_yoraito_roles)
+        svc.dismiss_card_line(_actor(x_yoraito_user, x_yoraito_roles), line_id, str(body.get("note", "")))
+        return card_view(_viewer(x_yoraito_user, x_yoraito_roles))
+
+    @app.post("/api/cards/lines/{line_id}/restore")
+    def restore_card_line(line_id: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        _line_visible(line_id, x_yoraito_user, x_yoraito_roles)
+        svc.restore_card_line(_actor(x_yoraito_user, x_yoraito_roles), line_id)
+        return card_view(_viewer(x_yoraito_user, x_yoraito_roles))
 
     @app.get("/api/activity")
     def my_activity(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
@@ -559,6 +732,16 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
             reply["duplicates"] = [m for m in found if m["expense_id"] in seen]
             reply["hidden_duplicates"] = len(found) - len(reply["duplicates"])
         return reply
+
+    @app.get("/api/mailbox")
+    def mailbox_ledger(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Every message the receipts mailbox has looked at. Finance and admin see all of it; everyone else, only their own."""
+        if mailbox is None:
+            return {"enabled": False, "entries": []}
+        viewer = _viewer(x_yoraito_user, x_yoraito_roles)
+        everyone = viewer is None or bool(roles_of(viewer) & {"finance", "cfo", "admin"})
+        return {"enabled": True, "last_error": mailbox.last_error,
+                "entries": mailbox.ledger(None if everyone else viewer.user_id)}
 
     @app.get("/api/receipts/{sha256}/scan")
     def receipt_scan(sha256: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):

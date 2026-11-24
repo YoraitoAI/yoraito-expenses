@@ -341,3 +341,12 @@ def test_an_unsigned_request_sees_nothing_even_with_the_guard_out_of_the_way(svc
                  "/api/delegations", "/api/proposals"):
         assert bare.get(path).status_code == 401, path
     assert bare.post("/api/snapshots/sync").status_code == 401
+
+
+def test_a_stored_receipt_can_be_described_only_to_those_who_may_read_it(world):
+    svc, store, client = world
+    sha = upload(client("alice"), PNG_A)["sha256"]
+    mine = client("alice").get(f"/api/receipts/{sha}")
+    assert mine.status_code == 200 and mine.json()["media_type"] == "image/png" and mine.json()["sha256"] == sha
+    assert client("erin").get(f"/api/receipts/{sha}").status_code == 404
+    assert client("erin").get("/api/receipts/" + "0" * 64).status_code == 404  # same answer as a receipt that does not exist

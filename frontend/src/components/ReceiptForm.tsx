@@ -2,12 +2,15 @@ import { useMemo, useState } from "react";
 import { type Confidence, type Field, type FormValues, type Prefill, edited, toPayload, validate } from "../capture";
 import type { EvidenceField } from "../evidence";
 import type { Category } from "../types";
+import { type Trip, outsideTrip } from "../trips";
 import { btn, btnPrimary, fieldLook, inputBase } from "../ui/styles";
 
 interface Props {
   prefill: Prefill;
   baseCurrency: string;
   categories: Category[];
+  /** The person's approved trips; the choice is shown only when there is one. */
+  trips?: Trip[];
   receiptSha256: string | null;
   busy: boolean;
   onSubmit: (payload: Record<string, string>, thenSubmit: boolean) => void;
@@ -17,7 +20,7 @@ interface Props {
 
 const ON_RECEIPT: Partial<Record<Field, EvidenceField>> = { vendor: "vendor", date: "date", amount: "amount" };
 
-export function ReceiptForm({ prefill, baseCurrency, categories, receiptSha256, busy, onSubmit, onFocusField }: Props) {
+export function ReceiptForm({ prefill, baseCurrency, categories, trips = [], receiptSha256, busy, onSubmit, onFocusField }: Props) {
   const [form, setForm] = useState<FormValues>(prefill.values);
   const [shown, setShown] = useState(false); // show errors only after a first attempt
   const errors = useMemo(() => validate(form, baseCurrency), [form, baseCurrency]);
@@ -139,6 +142,20 @@ export function ReceiptForm({ prefill, baseCurrency, categories, receiptSha256, 
           <input className={cls("project_id")} value={form.project_id} onChange={(e) => set("project_id", e.target.value)} />
         </label>
       </div>
+      {trips.length > 0 && (
+        <label className="block">
+          {label("trip_id", "Trip")}
+          <select className={cls("trip_id")} value={form.trip_id} onChange={(e) => set("trip_id", e.target.value)}>
+            <option value="">Not on a trip</option>
+            {trips.map((t) => (
+              <option key={t.trip_id} value={t.trip_id}>{`${t.name} · ${t.start} to ${t.end}`}</option>
+            ))}
+          </select>
+          {outsideTrip(trips.find((t) => t.trip_id === form.trip_id), form.date) && (
+            <p className="mt-1 text-xs text-bad">This date is more than a week from the trip, so it cannot go on it. Change the date or choose another trip.</p>
+          )}
+        </label>
+      )}
       <div className="flex flex-wrap gap-3 pt-2">
         <button type="submit" disabled={busy} className={btn}>
           Save as draft

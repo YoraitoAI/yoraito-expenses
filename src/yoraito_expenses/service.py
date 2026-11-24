@@ -17,7 +17,10 @@ from decimal import Decimal
 from . import policy as pol
 from . import budgets as bud
 from . import categories as cat
+from . import cards
 from . import delegations as dele
+from . import journals
+from . import trips
 from . import proposals as prop
 from . import states
 from .duplicates import find_duplicates
@@ -168,6 +171,218 @@ class ExpenseService:
         self._pending(proposal_id, actor)
         self.log.append("proposal.rejected", proposal_id, actor.user_id, {"comment": comment[:300]}, now)
         return prop.replay_proposals(self.log.read())[proposal_id]
+
+    # corporate-card statements
+    CARD_ROLES = frozenset({pol.FINANCE, pol.CFO, pol.ADMIN})
+
+    def card_lines(self) -> dict[str, dict]:
+        return cards.replay(self.log.read())
+
+    def _card_line(self, line_id: str) -> dict:
+        found = self.card_lines().get(line_id)
+        if found is None:
+            raise NotFound(f"no card line {line_id}")
+        return found
+
+    def _may_decide_line(self, actor: Actor, line: dict) -> None:
+        if actor.user_id != line["cardholder"] and not (self.CARD_ROLES & set(actor.roles)):
+            raise pol.PolicyError("only the cardholder, or finance, can decide a card charge")
+
+    def import_statement(self, actor: Actor, cardholder: str, data: bytes, *, card_label: str = "", filename: str = "",
+                         dayfirst: bool | None = None, charges_negative: bool | None = None,
+                         now: datetime | None = None) -> dict:
+        if not (self.CARD_ROLES & set(actor.roles)):
+            raise pol.PolicyError("only finance can import a card statement")
+        cardholder = cardholder.strip()
+        if not cardholder:
+            raise ValueError("say whose card this statement is for")
+        lines = cards.with_ids(cards.parse(data, dayfirst=dayfirst, charges_negative=charges_negative))
+        known = self.card_lines()
+        fresh = [ln for ln in lines if ln["line_id"] not in known]
+        statement_id = f"statement-{uuid.uuid4().hex[:12]}"
+        if fresh:
+            self.log.append("card.imported", statement_id, actor.user_id,
+                            {"cardholder": cardholder, "card_label": card_label.strip()[:60], "filename": filename[:120],
+                             "lines": fresh}, now)
+        return {"statement_id": statement_id if fresh else None, "imported": len(fresh), "already_imported": len(lines) - len(fresh),
+                "credits": sum(1 for ln in fresh if cards.is_credit(ln))}
+
+    def match_card_line(self, actor: Actor, line_id: str, expense_id: str, now: datetime | None = None) -> dict:
+        line = self._card_line(line_id)
+        self._may_decide_line(actor, line)
+        if line["dismissed"]:
+            raise ValueError("that charge was dismissed; restore it first")
+        if line["expense_id"]:
+            raise ValueError("that charge is already matched; undo the match first")
+        if cards.is_credit(line):
+            raise ValueError("a refund or payment cannot be matched to an expense")
+        exp = self.get(expense_id)
+        if exp["owner"] != line["cardholder"]:
+            raise ValueError("a card charge can only be matched to an expense of the cardholder")
+        if exp["status"] == states.VOID:
+            raise ValueError("that expense was voided")
+        if any(other["expense_id"] == expense_id for other in self.card_lines().values()):
+            raise ValueError("that expense is already matched to another charge")
+        self.log.append("card.matched", line_id, actor.user_id, {"expense_id": expense_id}, now)
+        return self.card_lines()[line_id]
+
+    def unmatch_card_line(self, actor: Actor, line_id: str, now: datetime | None = None) -> dict:
+        line = self._card_line(line_id)
+        self._may_decide_line(actor, line)
+        if not line["expense_id"]:
+            raise ValueError("that charge is not matched")
+        self.log.append("card.unmatched", line_id, actor.user_id, {}, now)
+        return self.card_lines()[line_id]
+
+    def dismiss_card_line(self, actor: Actor, line_id: str, note: str, now: datetime | None = None) -> dict:
+        line = self._card_line(line_id)
+        self._may_decide_line(actor, line)
+        note = note.strip()
+        if not note:
+            raise ValueError("say why this charge needs no expense")
+        if line["dismissed"]:
+            raise ValueError("that charge is already dismissed")
+        self.log.append("card.dismissed", line_id, actor.user_id, {"note": note[:300]}, now)
+        return self.card_lines()[line_id]
+
+    def restore_card_line(self, actor: Actor, line_id: str, now: datetime | None = None) -> dict:
+        line = self._card_line(line_id)
+        self._may_decide_line(actor, line)
+        if not line["dismissed"]:
+            raise ValueError("that charge is not dismissed")
+        self.log.append("card.restored", line_id, actor.user_id, {}, now)
+        return self.card_lines()[line_id]
+
+    # trips
+    def trips(self) -> dict[str, dict]:
+        return trips.replay(self.log.read())
+
+    def _trip(self, trip_id: str) -> dict:
+        found = self.trips().get(trip_id)
+        if found is None:
+            raise NotFound(f"no trip {trip_id}")
+        return found
+
+    def _check_trip(self, owner: str, trip_id: str | None, on: date) -> None:
+        if not trip_id:
+            return
+        trip = self._trip(trip_id)
+        if trip["owner"] != owner:
+            raise ValueError("that is not your trip")
+        if trip["status"] != trips.APPROVED:
+            raise ValueError(f"that trip is {trip['status']}; expenses can only go on an approved trip")
+        first, last = trips.window(trip)
+        if not first <= on <= last:
+            raise ValueError(f"the expense is dated {on}, more than {trips.WINDOW_DAYS} days away from the trip "
+                             f"({trip['start']} to {trip['end']})")
+
+    def _trip_flags(self, exp: dict, everything: list[dict]) -> list[str]:
+        trip = self.trips().get(exp.get("trip_id") or "")
+        if trip is None or trip["budget"] is None:
+            return []
+        others = [e for e in everything if e["id"] != exp["id"]]
+        spent = trips.summarize(trip, others, owner_view=False)["spent"] + Decimal(str(exp["base_amount"]))
+        if spent > Decimal(str(trip["budget"])):
+            return [f"over the trip budget of {trip['budget']} for {trip['name']} (would be {spent})"]
+        return []
+
+    def request_trip(self, actor: Actor, name: str, destination: str, start: date, end: date, purpose: str = "",
+                     budget=None, now: datetime | None = None) -> dict:
+        name, destination = name.strip(), destination.strip()
+        if not name or not destination:
+            raise ValueError("a trip needs a name and a destination")
+        if len(name) > 80 or len(destination) > 80 or len(purpose) > 500:
+            raise ValueError("the name and destination can be at most 80 characters and the purpose 500")
+        if end < start:
+            raise ValueError("the trip ends before it starts")
+        if (end - start).days + 1 > trips.MAX_DAYS:
+            raise ValueError(f"a trip can last at most {trips.MAX_DAYS} days")
+        limit = None
+        if budget not in (None, ""):
+            limit = parse_amount(budget)
+            if limit <= 0:
+                raise ValueError("a budget must be more than zero")
+            limit = round_money(limit, self.base_currency)
+        trip_id = f"trip-{uuid.uuid4().hex[:12]}"
+        self.log.append("trip.requested", trip_id, actor.user_id,
+                        {"name": name, "destination": destination, "start": start, "end": end, "purpose": purpose.strip(),
+                         "budget": None if limit is None else str(limit)}, now)
+        return self._trip(trip_id)
+
+    def decide_trip(self, actor: Actor, trip_id: str, approve: bool, comment: str = "", now: datetime | None = None) -> dict:
+        trip = self._trip(trip_id)
+        if trip["status"] != trips.REQUESTED:
+            raise states.TransitionError(f"that trip is already {trip['status']}")
+        if not (trips.APPROVERS & set(actor.roles)):
+            raise pol.PolicyError("only a manager, finance, the CFO or an admin can decide a trip")
+        if self.policy.segregation_of_duties and actor.user_id == trip["owner"]:
+            raise pol.PolicyError("nobody can approve their own trip")
+        if not approve and not comment.strip():
+            raise ValueError("a rejection needs a reason")
+        self.log.append("trip.approved" if approve else "trip.rejected", trip_id, actor.user_id, {"comment": comment.strip()[:300]}, now)
+        return self._trip(trip_id)
+
+    def cancel_trip(self, actor: Actor, trip_id: str, now: datetime | None = None) -> dict:
+        trip = self._trip(trip_id)
+        if actor.user_id != trip["owner"] and pol.ADMIN not in actor.roles:
+            raise pol.PolicyError("only the traveller, or an admin, can cancel a trip")
+        if trip["status"] not in (trips.REQUESTED, trips.APPROVED):
+            raise states.TransitionError(f"that trip is already {trip['status']}")
+        if any(e.get("trip_id") == trip_id and e["status"] not in ("void", "rejected") for e in self.all().values()):
+            raise ValueError("expenses are still on this trip: void them or move them first")
+        self.log.append("trip.cancelled", trip_id, actor.user_id, {}, now)
+        return self._trip(trip_id)
+
+    # accounting journals
+    ACCOUNTING_ROLES = frozenset({pol.FINANCE, pol.CFO, pol.ADMIN})
+
+    def journals(self) -> dict[str, dict]:
+        return journals.replay(self.log.read())
+
+    def journal_ready(self, payable: str, start: date | None = None, end: date | None = None) -> tuple[list[dict], list[dict]]:
+        """``(entries, skipped)``: the journal entries not yet exported, and the expenses that cannot be posted yet (no GL
+        account on their category) with the reason. Skipped ones stay waiting; nothing is posted to a guessed account."""
+        done = journals.exported_ids(self.journals())
+        codes = cat.effective_gl_codes(self.categories())
+        entries, skipped = [], []
+        for e in self.with_gl_account(sorted(self.all().values(), key=lambda x: (str(x["date"]), x["created_at"], x["id"]))):
+            if e["status"] not in journals.EXPORTABLE or e["id"] in done:
+                continue
+            day = journals._day(e)
+            if (start and day < start) or (end and day > end):
+                continue
+            entry = journals.entry_for(e, payable, lambda c: codes.get(c or ""))
+            if entry is None:
+                skipped.append({"id": e["id"], "vendor": e.get("vendor") or "", "owner": e["owner"], "date": str(day),
+                                "reason": "its category has no GL account: set one on the category"})
+            else:
+                entries.append(entry)
+        return entries, skipped
+
+    def create_journal(self, actor: Actor, fmt: str, payable: str | None, start: date | None = None, end: date | None = None,
+                       now: datetime | None = None) -> dict:
+        if not (self.ACCOUNTING_ROLES & set(actor.roles)):
+            raise pol.PolicyError("only finance can export a journal")
+        if fmt not in journals.FORMATS:
+            raise ValueError(f"format must be one of: {', '.join(journals.FORMATS)}")
+        account = cat.check_gl_code(payable)
+        if account is None:
+            raise ValueError("the payable account is not set: set YORAITO_GL_PAYABLE to the GL account the credit side books to "
+                             "(for example your employee reimbursements payable account)")
+        if start and end and start > end:
+            raise ValueError("start is after end")
+        entries, skipped = self.journal_ready(account, start, end)
+        if not entries:
+            why = f" ({len(skipped)} cannot be posted yet: their category has no GL account)" if skipped else ""
+            raise ValueError("nothing to export: every approved expense in that range is already in a journal" + why)
+        total = sum((Decimal(ln["debit"]) for e in entries for ln in e["lines"]), Decimal(0))
+        journal_id = f"journal-{uuid.uuid4().hex[:12]}"
+        self.log.append("journal.exported", journal_id, actor.user_id,
+                        {"format": fmt, "entries": entries, "total": str(total), "currency": self.base_currency, "payable": account,
+                         "start": start, "end": end}, now)
+        found = self.journals()[journal_id]
+        return {**{k: v for k, v in found.items() if k != "entries"}, "skipped": skipped}
+
 
     # delegation
     def delegations(self) -> dict[str, dict]:
@@ -413,18 +628,21 @@ class ExpenseService:
     def create(self, actor: Actor, amount, currency: str, vendor: str, on: date, *, category_id: str | None = None,
                description: str = "", receipt_sha256: str | None = None, ocr_result: dict | None = None,
                department: str | None = None, project_id: str | None = None, fx_rate=None,
-               splits: list[dict] | None = None, mileage: dict | None = None, now: datetime | None = None) -> dict:
+               splits: list[dict] | None = None, mileage: dict | None = None, trip_id: str | None = None,
+               now: datetime | None = None) -> dict:
         """Create a draft. In another currency than the company's, the exchange rate is required and is kept
         with the expense, so later rate changes never alter it."""
         currency = currency.upper()
         self._check_category(category_id)
+        self._check_trip(actor.user_id, trip_id, on)
         fields = self._money_fields(amount, currency, fx_rate)
         fields["splits"] = self._splits(splits, fields["amount"], currency)
         expense_id = str(uuid.uuid4())
         self.log.append("expense.created", expense_id, actor.user_id, {
             "currency": currency, "vendor": vendor.strip(), "date": on, "category_id": category_id,
             "description": description, "receipt_sha256": receipt_sha256, "ocr_result": ocr_result,
-            "department": department, "project_id": project_id, "mileage": mileage, **fields}, now)
+            "department": department, "project_id": project_id, "mileage": mileage, "trip_id": trip_id or None,
+            **fields}, now)
         return self.get(expense_id)
 
     def create_mileage(self, actor: Actor, distance, on: date, origin: str, destination: str, *, round_trip: bool = False,
@@ -464,10 +682,16 @@ class ExpenseService:
         pol.check_can_submit(actor.user_id, exp["owner"])
         states.check_transition(exp["status"], "submit")  # only drafts are editable
         allowed = {"vendor", "date", "category_id", "description", "receipt_sha256", "ocr_result", "department",
-                   "project_id"}
+                   "project_id", "trip_id"}
         payload = {k: v for k, v in changes.items() if k in allowed}
         if "category_id" in payload:
             self._check_category(payload["category_id"])
+        if "trip_id" in payload:
+            payload["trip_id"] = payload["trip_id"] or None  # an empty value takes the expense off its trip
+        if {"trip_id", "date"} & set(payload):  # a new trip, or a new date for an expense that is on one
+            when = payload.get("date", exp["date"])
+            when = when if isinstance(when, date) else date.fromisoformat(str(when)[:10])
+            self._check_trip(exp["owner"], payload["trip_id"] if "trip_id" in payload else exp.get("trip_id"), when)
         unknown = set(changes) - allowed - {"amount", "currency", "fx_rate", "splits"}
         if unknown:
             raise ValueError(f"cannot change: {', '.join(sorted(unknown))}")
@@ -491,7 +715,9 @@ class ExpenseService:
         levels = pol.required_levels(exp["base_amount"], self.policy, budget)
         flags = pol.policy_flags(exp["base_amount"], exp.get("category_id"), bool(exp.get("receipt_sha256") or exp.get("mileage")),
                                  self._effective_policy(), budget)
-        duplicates = find_duplicates(exp, list(self.all().values()), exclude_id=expense_id)
+        everything = list(self.all().values())
+        flags += self._trip_flags(exp, everything)
+        duplicates = find_duplicates(exp, everything, exclude_id=expense_id)
         flags += [f"possible duplicate of {m.expense_id[:8]}: {m.reason}" for m in duplicates]
         self.log.append("expense.submitted", expense_id, actor.user_id,
                         {"levels": levels, "flags": flags, "base_amount": exp["base_amount"],
