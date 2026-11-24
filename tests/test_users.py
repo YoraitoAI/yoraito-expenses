@@ -413,7 +413,7 @@ def test_a_stale_lock_from_a_dead_process_does_not_block_forever(store, tmp_path
 
 def test_public_view_never_includes_a_credential(store):
     shown = store.get("admin").public()
-    assert set(shown) == {"user_id", "display_name", "roles", "disabled", "must_change_password", "mfa_enabled", "mfa_required", "recovery_codes_remaining"}
+    assert set(shown) == {"user_id", "display_name", "roles", "disabled", "must_change_password", "mfa_enabled", "mfa_required", "recovery_codes_remaining", "manager"}
 
 
 def test_sessions_ended_by_another_process_are_no_longer_honoured_by_a_running_one(store, tmp_path, clock):

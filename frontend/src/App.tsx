@@ -9,6 +9,7 @@ import { CaptureView } from "./components/CaptureView";
 import { CategoriesPage } from "./components/CategoriesPage";
 import { ChangePasswordForm } from "./components/ChangePasswordForm";
 import { TwoFactorPanel } from "./components/TwoFactorPanel";
+import { myManagerText } from "./teams";
 import { DelegationsPage } from "./components/DelegationsPage";
 import { ExpenseDetail } from "./components/ExpenseDetail";
 import { ExpenseList } from "./components/ExpenseList";
@@ -174,6 +175,7 @@ export default function App({ session }: { session?: Session }) {
           <CategoriesPage identity={acting} currency={currency} />
         ) : route.page === "account" && session ? (
           <>
+            <p className="mb-6 rounded-lg bg-faint p-3 text-sm text-muted">{myManagerText(session.user.manager)}</p>
             <ChangePasswordForm user={session.user} onChanged={session.onChanged} />
             <TwoFactorPanel user={session.user} onChanged={session.onChanged} />
           </>

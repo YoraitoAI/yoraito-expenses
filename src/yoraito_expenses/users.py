@@ -55,6 +55,7 @@ ATTEMPT_LIMIT = 4 * MAX_PASSWORD  # a sign-in attempt longer than any valid pass
 USER_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 LOCK_AFTER, LOCK_BASE, LOCK_MAX = 5, 15 * 60, 24 * 3600
 SESSION_ABSOLUTE, SESSION_IDLE, MAX_SESSIONS = 12 * 3600, 2 * 3600, 10
+APPROVING = frozenset({"manager", "finance", "cfo", "admin"})  # roles that can approve, so can be someone's manager
 TOUCH_EVERY = 60  # last-seen is written at most this often, so reading a page is not a disk write
 CHALLENGE_TTL, CHALLENGE_ATTEMPTS, MAX_CHALLENGES = 5 * 60, 5, 1000  # the second step of signing in
 RECOVERY_CODES = 10
@@ -91,11 +92,12 @@ class User:
     mfa_enabled: bool = False
     mfa_required: bool = False  # their roles require two-factor sign-in
     recovery_remaining: int = 0
+    manager: str | None = None  # who this person reports to (see UserStore.chain_of)
 
     def public(self) -> dict:
         return {"user_id": self.user_id, "display_name": self.display_name or self.user_id, "roles": list(self.roles),
                 "disabled": self.disabled, "must_change_password": self.must_change_password, "mfa_enabled": self.mfa_enabled,
-                "mfa_required": self.mfa_required, "recovery_codes_remaining": self.recovery_remaining}
+                "mfa_required": self.mfa_required, "recovery_codes_remaining": self.recovery_remaining, "manager": self.manager}
 
 
 def new_recovery_codes(count: int = RECOVERY_CODES) -> list[str]:
@@ -303,7 +305,7 @@ class UserStore:
         enabled = bool(mfa.get("enabled"))
         return User(user_id, rec.get("display_name", ""), tuple(rec["roles"]), bool(rec.get("disabled")),
                     bool(rec.get("must_change_password")), float(rec.get("created_at", 0)), enabled,
-                    bool(self._mfa_required & set(rec["roles"])), len(mfa.get("recovery", [])) if enabled else 0)
+                    bool(self._mfa_required & set(rec["roles"])), len(mfa.get("recovery", [])) if enabled else 0, rec.get("manager") or None)
 
     def get(self, user_id: str) -> User | None:
         with self._lock:
@@ -357,6 +359,63 @@ class UserStore:
         user, before = self._mutate_users(change)
         self._audit("user.roles_changed", name, by, {"from": before, "to": list(role_set)})
         return user
+
+    # ── who reports to whom ──
+    def set_manager(self, user_id: str, manager_id: str | None, *, by: str = "operator") -> User:
+        """Say who ``user_id`` reports to (``None`` clears it). A manager must be a real, enabled account that can approve
+        (manager, finance, CFO or admin), and the chain of managers can never loop back to the person."""
+        name = valid_user_id(user_id)
+        boss = valid_user_id(manager_id) if manager_id else None
+
+        def change(data: dict) -> tuple[User, str | None]:
+            people = data["users"]
+            if name not in people:
+                raise AuthError("no_such_user", f"No account named {name}.")
+            if boss is not None:
+                if boss == name:
+                    raise AuthError("bad_manager", "Nobody can be their own manager.")
+                if boss not in people or people[boss].get("disabled"):
+                    raise AuthError("bad_manager", f"{boss} is not an enabled account.")
+                if not (APPROVING & set(people[boss]["roles"])):
+                    raise AuthError("bad_manager", f"{boss} cannot approve expenses, so cannot be anyone's manager. Give them the manager role first.")
+                walk, seen = boss, set()
+                while walk and walk not in seen:  # going up from the new manager must never reach this person
+                    if walk == name:
+                        raise AuthError("bad_manager", f"That would make {name} their own manager through the chain above {boss}.")
+                    seen.add(walk)
+                    walk = people.get(walk, {}).get("manager")
+            before = people[name].get("manager")
+            if boss is None:
+                people[name].pop("manager", None)
+            else:
+                people[name]["manager"] = boss
+            return self._user(name, people[name]), before
+
+        user, before = self._mutate_users(change)
+        self._audit("user.manager_set", name, by, {"from": before, "to": boss})
+        return user
+
+    def manager_of(self, user_id: str) -> str | None:
+        with self._lock:
+            return self._read_users()["users"].get(user_id, {}).get("manager") or None
+
+    def chain_of(self, user_id: str) -> list[str]:
+        """Everyone above this person, nearest first, who can act today: enabled and still holding an approving role. A manager who
+        no longer can is passed over (their own manager still counts), so a stale link never strands a team. Empty means nobody
+        has been assigned, and the person's expenses are handled as they always were."""
+        out: list[str] = []
+        with self._lock:
+            people = self._read_users()["users"]
+            walk, seen = people.get(user_id, {}).get("manager"), set()
+            while walk and walk not in seen and len(seen) < 25:
+                seen.add(walk)
+                rec = people.get(walk)
+                if rec is None:
+                    break
+                if not rec.get("disabled") and APPROVING & set(rec["roles"]):
+                    out.append(walk)
+                walk = rec.get("manager")
+        return out
 
     def set_disabled(self, user_id: str, disabled: bool, *, by: str = "operator") -> User:
         name = valid_user_id(user_id)

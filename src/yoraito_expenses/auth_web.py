@@ -124,7 +124,7 @@ def me(request: Request, store: UserStore) -> User:
 
 def _refuse(error: AuthError) -> JSONResponse:
     status = {"locked": 429, "invalid_credentials": 401, "weak_password": 422, "bad_user": 422, "bad_roles": 422, "exists": 409,
-              "no_such_user": 404, "last_admin": 409, "busy": 503, "invalid_code": 401, "challenge_expired": 401,
+              "no_such_user": 404, "bad_manager": 422, "last_admin": 409, "busy": 503, "invalid_code": 401, "challenge_expired": 401,
               "mfa_not_started": 409, "mfa_enabled": 409, "mfa_required": 409, "mfa_unreadable": 409, "mfa_unavailable": 501}.get(error.code, 400)
     headers = {"Retry-After": str(error.retry_after)} if error.retry_after else {}
     return JSONResponse({"error": str(error), "code": error.code}, status_code=status, headers=headers)
@@ -261,6 +261,15 @@ def add_auth_routes(app: FastAPI, store: UserStore, *, secure_cookie: bool) -> N
     @app.post("/api/users/{user_id}/roles")
     def set_roles(request: Request, user_id: str, body: dict = Body(...)):
         return change(request, user_id, lambda actor: store.set_roles(user_id, body.get("roles") or [], by=actor.user_id))
+
+    @app.post("/api/users/{user_id}/manager")
+    def set_manager(user_id: str, request: Request, body: dict = Body(...)):
+        actor = admin(request)
+        try:
+            boss = body.get("manager")
+            return {"user": store.set_manager(user_id, str(boss) if boss else None, by=actor.user_id).public()}
+        except AuthError as error:
+            return _refuse(error)
 
     @app.post("/api/users/{user_id}/disable")
     def disable(request: Request, user_id: str):

@@ -14,6 +14,8 @@ export interface SessionUser {
   /** Their roles require two-factor sign-in, so until it is set up they can do nothing else. */
   mfa_required: boolean;
   recovery_codes_remaining: number;
+  /** Who this person reports to; a manager sees and approves their team's expenses. */
+  manager?: string | null;
 }
 
 /** A sign-in or account call the daemon refused, with a stable code and (for a lock-out) how long to wait. */

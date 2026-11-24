@@ -177,13 +177,18 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         users = default_user_store(svc, install_key)
     if users is not None:
         app.add_middleware(auth_web.IdentityMiddleware, store=users)
+        svc.chain_of = users.chain_of  # the manager step follows who reports to whom
 
     def roles_of(viewer: Actor) -> set[str]:
         """The roles a reader holds today: their account's, plus any a delegator has handed them."""
         return set(viewer.roles) | svc.delegated_roles(viewer.user_id)
 
+    def team_of(viewer: Actor) -> visibility.Team | None:
+        """The reader's team, when accounts exist to say who reports to whom (per-user sign-in)."""
+        return visibility.Team(users.chain_of, svc.acting_for(viewer.user_id)) if users is not None else None
+
     def scope(viewer: Actor | None, rows: list[dict]) -> list[dict]:
-        return rows if viewer is None else visibility.visible(viewer.user_id, roles_of(viewer), rows)
+        return rows if viewer is None else visibility.visible(viewer.user_id, roles_of(viewer), rows, team_of(viewer))
 
     def money_roles(viewer: Actor | None, allowed) -> bool:
         return viewer is None or bool(allowed(roles_of(viewer)))
@@ -192,7 +197,7 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         if viewer is None:
             return True
         uploaders = [e["actor"] for e in svc.log.read(sha) if e["type"] == "receipt.uploaded"]
-        return visibility.can_see_receipt(viewer.user_id, roles_of(viewer), sha, uploaders, svc.all().values())
+        return visibility.can_see_receipt(viewer.user_id, roles_of(viewer), sha, uploaders, svc.all().values(), team_of(viewer))
 
     @app.get("/api/auth/mode")
     def auth_mode():

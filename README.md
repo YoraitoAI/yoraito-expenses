@@ -437,8 +437,8 @@ as a hash, and is re-checked against the account on every request, so a role cha
 password signs you out everywhere else.
 
 **What people can read.** Signing in is not enough on its own, so reads are scoped. You always see your own expenses and nobody else
-sees your drafts. Managers, finance, the CFO and admins also see everyone's *submitted* expenses, because approving and paying need
-that; employees see only their own. A delegate holds the delegated role while it lasts. Budgets are for managers and above, payment
+sees your drafts. Finance, the CFO and admins also see everyone's *submitted* expenses, because paying and auditing need that;
+employees see only their own, and **managers see their team's** (see *Teams*, below). A delegate holds the delegated role while it lasts. Budgets are for managers and above, payment
 batches for finance, CFO and admin, and everything that adds up (the summary, the spend report, the CSV, Excel and PDF exports) is
 computed from what you may see. A receipt is readable by whoever uploaded it and by anyone who may read an expense that uses it; a
 duplicate of someone else's receipt is still flagged, without saying whose.
@@ -461,9 +461,25 @@ hashes. Turning it off, or making new recovery codes, needs the password and a c
 `yoraito-expenses user mfa-reset NAME`; the person is signed out and sets it up again. *Changing or losing the install key makes every
 stored secret unreadable*, so everyone with two-factor on must be reset, and everyone is signed out: keep the key.
 
+**Teams.** An administrator says who each person reports to (Users page, or `yoraito-expenses user manager NAME MANAGER`). A manager
+then sees, and takes the *manager step* on, the submitted expenses of the people who report to them, directly or through other managers
+(a manager's manager sees their whole branch). Finance, the CFO and admins are not bound by teams, and the finance and CFO steps are
+unchanged.
+
+- **Nothing is hidden from its owner, and drafts stay private.** Assigning managers narrows which manager sees whose; it never takes
+  an expense away from the person who made it.
+- **Unassigned people work as before.** Someone with no manager is nobody's report, so any manager can see and approve their
+  expenses, until an administrator assigns one. Teams can be adopted a few people at a time.
+- **A wrong manager is refused.** "ann reports to mgr1: only their managers (or an admin) can take the manager step." An admin can
+  always step in. A delegate stands in for the manager who delegated, so it works only if *that* manager is above the owner; a delegate
+  holding several delegations gets whichever reaches the owner.
+- **Sensible choices only.** A manager must be an enabled account that can approve (manager, finance, CFO or admin), never the person
+  themselves, and the chain can never loop. A manager who is disabled, or has lost the role, is passed over (the manager above them
+  still counts), so a stale link never strands a team. Every change is an entry in the audit trail.
+
 **Not here yet.** A QR code at setup (the key and the link are shown; a QR is a small follow-up), personal access tokens (so the AI
-client can sign in as a person; until then use the default mode for it), email password reset, and a team structure (so a manager sees
-only their reports). Failure counters live in memory, so a restart clears them.
+client can sign in as a person; until then use the default mode for it), and email password reset. Failure counters live in memory, so a
+restart clears them.
 
 ### Connect an AI client (MCP)
 
