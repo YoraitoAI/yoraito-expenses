@@ -5,6 +5,7 @@ import { canOpen } from "./access";
 import { type SessionUser, isAdmin, toIdentity } from "./auth";
 import { BudgetsPage } from "./components/BudgetsPage";
 import { ActivityPage } from "./components/ActivityPage";
+import { AccountingPage } from "./components/AccountingPage";
 import { CaptureView } from "./components/CaptureView";
 import { CategoriesPage } from "./components/CategoriesPage";
 import { ChangePasswordForm } from "./components/ChangePasswordForm";
@@ -35,6 +36,7 @@ const NAV: { label: string; href: string; pages: Route["page"][] }[] = [
   { label: "Proposals", href: "#/proposals", pages: ["proposals"] },
   { label: "Delegation", href: "#/delegation", pages: ["delegation"] },
   { label: "Reimbursements", href: "#/reimbursements", pages: ["reimbursements"] },
+  { label: "Accounting", href: "#/accounting", pages: ["accounting"] },
   { label: "Budgets", href: "#/budgets", pages: ["budgets"] },
   { label: "Spend", href: "#/reports", pages: ["reports"] },
   { label: "Categories", href: "#/categories", pages: ["categories"] },
@@ -155,6 +157,8 @@ export default function App({ session }: { session?: Session }) {
       <main className="mx-auto max-w-6xl px-4 py-8">
         {route.page === "new" ? (
           <CaptureView identity={acting} />
+        ) : route.page === "accounting" ? (
+          <AccountingPage identity={acting} currency={currency} />
         ) : route.page === "queue" ? (
           <QueuePage identity={acting} segregation={segregation} />
         ) : route.page === "proposals" ? (

@@ -97,6 +97,10 @@ class Notifier:
         self._lock = threading.Lock()
         self._stop = threading.Event()
 
+    def dispatch(self, text: str, ev: dict, expenses: dict[str, dict]) -> None:
+        """Deliver one message. A channel that needs to know who it is for (email) overrides this."""
+        self.send(text)
+
     # the position in the log up to which everything has been dealt with
     def _load(self) -> int | None:
         try:
@@ -133,7 +137,7 @@ class Notifier:
                     if sent >= MAX_PER_PASS:
                         break
                     try:
-                        self.send(text)
+                        self.dispatch(text, ev, expenses)
                     except DeliveryError as exc:
                         log.warning("notification not delivered, will retry: %s", exc)
                         break  # keep what was already sent; this one is tried again next pass
@@ -160,6 +164,14 @@ class Notifier:
 
     def stop(self) -> None:
         self._stop.set()
+
+
+def all_from_env(env: dict[str, str], root: Path) -> list[Notifier]:
+    """Every channel that is configured: the webhook and/or email. Each remembers its own place in the log."""
+    from . import notify_email
+
+    found = [from_env(env, root / "notify-state.json"), notify_email.from_env(env, root / "notify-email-state.json")]
+    return [n for n in found if n is not None]
 
 
 def from_env(env: dict[str, str], state_path: Path) -> Notifier | None:

@@ -16,6 +16,8 @@ services:
       # Roles required to use two-factor sign-in (default admin,finance,cfo; set empty to require it of nobody). Keep
       # YORAITO_EXPENSES_KEY: two-factor secrets are encrypted with a key derived from it.
       YORAITO_EXPENSES_MFA_REQUIRED_ROLES: ${YORAITO_EXPENSES_MFA_REQUIRED_ROLES-admin,finance,cfo}
+      # Accounting journals: the GL account the credit side books to (see README, "Accounting journals").
+      YORAITO_GL_PAYABLE: ${YORAITO_GL_PAYABLE:-}
       # Only when people reach it through an HTTPS proxy under a real name (see the README):
       YORAITO_EXPENSES_ALLOWED_HOSTS: ${YORAITO_EXPENSES_ALLOWED_HOSTS:-}
       YORAITO_EXPENSES_COOKIE_SECURE: ${YORAITO_EXPENSES_COOKIE_SECURE:-}
