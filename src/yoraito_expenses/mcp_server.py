@@ -13,6 +13,10 @@ the daemon, so this limit is the tool surface, not a cryptographic boundary: kee
 
 Settings: ``YORAITO_EXPENSES_URL`` (default ``http://127.0.0.1:8787``), ``YORAITO_EXPENSES_KEY`` (else the OS
 keychain, like the daemon), ``YORAITO_MCP_USER`` (needed only for propose tools). Needs ``yoraito-expenses[mcp]``.
+
+With per-user sign-in on (``YORAITO_EXPENSES_AUTH=users``) the install key opens nothing. Create a *propose* access token on
+your account page and set ``YORAITO_EXPENSES_TOKEN``: the client then acts as that person, with the token's limits enforced by
+the daemon (a propose token can read and record proposals, nothing else), and no user setting is needed.
 """
 
 from __future__ import annotations
@@ -40,9 +44,14 @@ DEFAULT_URL = "http://127.0.0.1:8787"
 
 
 def _client_from_env() -> DaemonClient:
-    key = os.environ.get("YORAITO_EXPENSES_KEY") or installkey.load_or_create(KeyringSecretStore(), "expenses")
+    token = os.environ.get("YORAITO_EXPENSES_TOKEN", "").strip()
+    key = "" if token else (os.environ.get("YORAITO_EXPENSES_KEY") or installkey.load_or_create(KeyringSecretStore(), "expenses"))
     client = DaemonClient(os.environ.get("YORAITO_EXPENSES_URL", DEFAULT_URL), key,
                           start_hint="Start it with `yoraito-expenses serve`.")
+    if token:
+        client.headers.pop(installkey.KEY_HEADER, None)
+        client.headers["Authorization"] = f"Bearer {token}"  # who this is, and what it may do, is the token's
+        return client
     user = os.environ.get("YORAITO_MCP_USER", "").strip()
     if user:
         client.headers["X-Yoraito-User"] = user  # no roles header: the daemon treats this as a plain employee
@@ -50,7 +59,7 @@ def _client_from_env() -> DaemonClient:
 
 
 def _need_user(client: DaemonClient) -> None:
-    if "X-Yoraito-User" not in client.headers:
+    if "X-Yoraito-User" not in client.headers and "Authorization" not in client.headers:
         raise ValueError("Set YORAITO_MCP_USER to the user these proposals are for (an ordinary employee id).")
 
 

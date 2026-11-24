@@ -34,7 +34,7 @@ export type AuthMode = "headers" | "users";
 /** Fired when any call comes back unauthenticated, so the app can drop back to the sign-in page. */
 export const SIGNED_OUT_EVENT = "yoraito:signed-out";
 
-async function call(path: string, init: RequestInit = {}): Promise<Response> {
+export async function call(path: string, init: RequestInit = {}): Promise<Response> {
   return fetch(path, {
     ...init,
     credentials: "same-origin",
@@ -42,7 +42,7 @@ async function call(path: string, init: RequestInit = {}): Promise<Response> {
   });
 }
 
-async function failure(response: Response, fallback: string): Promise<AuthFailure> {
+export async function failure(response: Response, fallback: string): Promise<AuthFailure> {
   let body: { error?: unknown; code?: unknown } | null = null;
   try {
     body = await response.json();

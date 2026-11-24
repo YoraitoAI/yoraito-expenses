@@ -9,6 +9,7 @@ import { AccountingPage } from "./components/AccountingPage";
 import { CaptureView } from "./components/CaptureView";
 import { CategoriesPage } from "./components/CategoriesPage";
 import { ChangePasswordForm } from "./components/ChangePasswordForm";
+import { AccessTokensPanel } from "./components/AccessTokensPanel";
 import { TwoFactorPanel } from "./components/TwoFactorPanel";
 import { myManagerText } from "./teams";
 import { DelegationsPage } from "./components/DelegationsPage";
@@ -182,6 +183,7 @@ export default function App({ session }: { session?: Session }) {
             <p className="mb-6 rounded-lg bg-faint p-3 text-sm text-muted">{myManagerText(session.user.manager)}</p>
             <ChangePasswordForm user={session.user} onChanged={session.onChanged} />
             <TwoFactorPanel user={session.user} onChanged={session.onChanged} />
+            <AccessTokensPanel />
           </>
         ) : route.page === "users" && session && isAdmin(session.user) ? (
           <UsersPage identity={identity} me={session.user.user_id} />

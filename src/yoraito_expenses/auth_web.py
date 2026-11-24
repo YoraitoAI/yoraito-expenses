@@ -28,6 +28,7 @@ from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Receive, Scope, Send
 from yoraito_core.localapi import LocalGuard
 
+from . import tokens
 from .policy import ADMIN
 from .users import AuthError, User, UserStore
 
@@ -58,6 +59,12 @@ NOT_SIGNED_IN = _NotSignedIn()
 current_identity: contextvars.ContextVar[Identity | _NotSignedIn | None] = contextvars.ContextVar("current_identity", default=None)
 
 
+def bearer(headers: Headers) -> str | None:
+    """The secret in ``Authorization: Bearer ...``, or None if the request carries no such header."""
+    scheme, _, value = headers.get("authorization", "").partition(" ")
+    return value.strip() if scheme.lower() == "bearer" else None
+
+
 def _cookie(header: str, name: str) -> str | None:
     for part in header.split(";"):
         key, _, value = part.strip().partition("=")
@@ -74,6 +81,9 @@ class UserGuard(LocalGuard):
         self._store = store
 
     def _authorized(self, headers: Headers) -> bool:
+        secret = bearer(headers)
+        if secret is not None:  # a bearer header is judged by itself: a bad token is not rescued by a cookie that came along
+            return self._store.resolve_token(secret) is not None
         return self._store.resolve(_cookie(headers.get("cookie", ""), SESSION_COOKIE)) is not None
 
     @staticmethod
@@ -93,7 +103,18 @@ class IdentityMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        user = self.store.resolve(_cookie(Headers(scope=scope).get("cookie", ""), SESSION_COOKIE))
+        headers = Headers(scope=scope)
+        secret = bearer(headers)
+        if secret is not None:
+            found = self.store.resolve_token(secret)
+            user, rec = (found if found else (None, None))
+            if rec is not None and scope["path"].startswith("/api/") and not tokens.allows(rec["scope"], scope["method"], scope["path"]):
+                await JSONResponse({"error": f"This access token ({rec['scope']}) is not allowed to do that. Tokens can never manage "
+                                    "tokens, passwords, two-factor sign-in or accounts.", "code": "token_scope"},
+                                   status_code=403)(scope, receive, send)
+                return
+        else:
+            user = self.store.resolve(_cookie(headers.get("cookie", ""), SESSION_COOKIE))
         # Only API calls are held back. The interface's own files (/ and /assets/) carry no data and must still load, or a
         # person who reloads the page while their password change is pending would see a raw error instead of the form.
         path = scope["path"]
@@ -114,9 +135,14 @@ class IdentityMiddleware:
             current_identity.reset(token)
 
 
-def me(request: Request, store: UserStore) -> User:
-    """The signed-in account for this request, or a 401."""
-    user = store.resolve(request.cookies.get(SESSION_COOKIE))
+def me(request: Request, store: UserStore, *, allow_token: bool = False) -> User:
+    """The signed-in account for this request, or a 401. Account management needs a person signed in, not a token."""
+    secret = bearer(request.headers) if allow_token else None
+    if secret is not None:
+        found = store.resolve_token(secret)
+        user = found[0] if found else None
+    else:
+        user = store.resolve(request.cookies.get(SESSION_COOKIE))
     if user is None:
         raise HTTPException(401, "Sign in to continue.")
     return user
@@ -125,7 +151,7 @@ def me(request: Request, store: UserStore) -> User:
 def _refuse(error: AuthError) -> JSONResponse:
     status = {"locked": 429, "invalid_credentials": 401, "weak_password": 422, "bad_user": 422, "bad_roles": 422, "exists": 409,
               "no_such_user": 404, "bad_manager": 422, "last_admin": 409, "busy": 503, "invalid_code": 401, "challenge_expired": 401,
-              "mfa_not_started": 409, "mfa_enabled": 409, "mfa_required": 409, "mfa_unreadable": 409, "mfa_unavailable": 501}.get(error.code, 400)
+              "bad_token": 422, "too_many_tokens": 409, "mfa_not_started": 409, "mfa_enabled": 409, "mfa_required": 409, "mfa_unreadable": 409, "mfa_unavailable": 501}.get(error.code, 400)
     headers = {"Retry-After": str(error.retry_after)} if error.retry_after else {}
     return JSONResponse({"error": str(error), "code": error.code}, status_code=status, headers=headers)
 
@@ -136,8 +162,8 @@ def add_auth_routes(app: FastAPI, store: UserStore, *, secure_cookie: bool) -> N
     def set_cookie(response: JSONResponse, token: str) -> None:
         response.set_cookie(SESSION_COOKIE, token, max_age=SESSION_ABSOLUTE, httponly=True, samesite="strict", secure=secure_cookie, path="/")
 
-    def admin(request: Request) -> User:
-        user = me(request, store)
+    def admin(request: Request, *, token_ok: bool = False) -> User:
+        user = me(request, store, allow_token=token_ok)
         if ADMIN not in user.roles:
             raise HTTPException(409, "only an administrator can manage accounts")
         return user
@@ -181,7 +207,7 @@ def add_auth_routes(app: FastAPI, store: UserStore, *, secure_cookie: bool) -> N
 
     @app.get("/api/me")
     def whoami(request: Request):
-        return {"user": me(request, store).public()}
+        return {"user": me(request, store, allow_token=True).public()}
 
     @app.post("/api/auth/password")
     def change_password(request: Request, body: dict = Body(...)):
@@ -236,9 +262,36 @@ def add_auth_routes(app: FastAPI, store: UserStore, *, secure_cookie: bool) -> N
         return sensitive(request, body, lambda u: {"recovery_codes": store.mfa_new_recovery_codes(u.user_id, str(body.get("password", "")), str(body.get("code", "")))})
 
     # administrators manage accounts
+    # personal access tokens: managed by a person signed in, never by a token (the middleware refuses a token here)
+    @app.get("/api/auth/tokens")
+    def list_tokens(request: Request):
+        user = me(request, store)
+        return {"tokens": store.tokens.list(user.user_id), "scopes": list(tokens.SCOPES), "max_days": tokens.MAX_DAYS,
+                "default_days": tokens.DEFAULT_DAYS, "full_allowed": not user.mfa_required}
+
+    @app.post("/api/auth/tokens")
+    def create_token(request: Request, body: dict = Body(...)):
+        user = me(request, store)
+        try:
+            days = body.get("days")
+            secret, rec = store.create_token(user.user_id, str(body.get("name", "")), str(body.get("scope", "")),
+                                             None if days in (None, "") else int(days))
+        except (TypeError, ValueError) as error:
+            if isinstance(error, AuthError):
+                return _refuse(error)
+            return JSONResponse({"error": "days must be a whole number", "code": "bad_token"}, status_code=422)
+        return {"token": secret, "record": rec, "note": "Copy this now: it is shown only once and cannot be recovered."}
+
+    @app.post("/api/auth/tokens/{token_id}/revoke")
+    def revoke_token(token_id: str, request: Request):
+        user = me(request, store)
+        if not store.tokens.revoke(user.user_id, token_id, user.user_id):
+            return JSONResponse({"error": "No such token.", "code": "no_such_token"}, status_code=404)
+        return {"revoked": token_id}
+
     @app.get("/api/users")
     def list_users(request: Request):
-        admin(request)
+        admin(request, token_ok=True)  # looking only: the middleware refuses a token anything else under /api/users
         return {"users": [u.public() for u in store.list()]}
 
     @app.post("/api/users")

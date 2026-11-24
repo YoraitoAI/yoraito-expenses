@@ -437,8 +437,8 @@ as a hash, and is re-checked against the account on every request, so a role cha
 password signs you out everywhere else.
 
 **What people can read.** Signing in is not enough on its own, so reads are scoped. You always see your own expenses and nobody else
-sees your drafts. Finance, the CFO and admins also see everyone's *submitted* expenses, because paying and auditing need that;
-employees see only their own, and **managers see their team's** (see *Teams*, below). A delegate holds the delegated role while it lasts. Budgets are for managers and above, payment
+sees your drafts. Managers, finance, the CFO and admins also see everyone's *submitted* expenses, because approving and paying need
+that; employees see only their own. A delegate holds the delegated role while it lasts. Budgets are for managers and above, payment
 batches for finance, CFO and admin, and everything that adds up (the summary, the spend report, the CSV, Excel and PDF exports) is
 computed from what you may see. A receipt is readable by whoever uploaded it and by anyone who may read an expense that uses it; a
 duplicate of someone else's receipt is still flagged, without saying whose.
@@ -461,25 +461,23 @@ hashes. Turning it off, or making new recovery codes, needs the password and a c
 `yoraito-expenses user mfa-reset NAME`; the person is signed out and sets it up again. *Changing or losing the install key makes every
 stored secret unreadable*, so everyone with two-factor on must be reset, and everyone is signed out: keep the key.
 
-**Teams.** An administrator says who each person reports to (Users page, or `yoraito-expenses user manager NAME MANAGER`). A manager
-then sees, and takes the *manager step* on, the submitted expenses of the people who report to them, directly or through other managers
-(a manager's manager sees their whole branch). Finance, the CFO and admins are not bound by teams, and the finance and CFO steps are
-unchanged.
+**Access tokens.** A program (an AI client, a script) can act as you without your password. On your **account page**, create a
+token: a name, what it may do, and how long it lasts (90 days by default, 365 at most). It is shown once and only its hash is kept.
 
-- **Nothing is hidden from its owner, and drafts stay private.** Assigning managers narrows which manager sees whose; it never takes
-  an expense away from the person who made it.
-- **Unassigned people work as before.** Someone with no manager is nobody's report, so any manager can see and approve their
-  expenses, until an administrator assigns one. Teams can be adopted a few people at a time.
-- **A wrong manager is refused.** "ann reports to mgr1: only their managers (or an admin) can take the manager step." An admin can
-  always step in. A delegate stands in for the manager who delegated, so it works only if *that* manager is above the owner; a delegate
-  holding several delegations gets whichever reaches the owner.
-- **Sensible choices only.** A manager must be an enabled account that can approve (manager, finance, CFO or admin), never the person
-  themselves, and the chain can never loop. A manager who is disabled, or has lost the role, is passed over (the manager above them
-  still counts), so a stale link never strands a team. Every change is an entry in the audit trail.
+| Scope | What it can do |
+|---|---|
+| **Read only** | Look at what you can see. Nothing else. |
+| **Read and propose** | Look, and record a *proposal* (`POST /api/proposals`), which does nothing until you approve it. The one an AI client needs. |
+| **Full access** | Anything you can do on the web, except what is below. Not offered if your role requires two-factor sign-in, because a token would sidestep it. |
 
-**Not here yet.** A QR code at setup (the key and the link are shown; a QR is a small follow-up), personal access tokens (so the AI
-client can sign in as a person; until then use the default mode for it), and email password reset. Failure counters live in memory, so a
-restart clears them.
+Whatever the scope, **a token can never** create or revoke tokens, change a password, touch two-factor sign-in, or manage accounts, so a
+stolen token cannot make itself permanent or lock you out. It always acts as your account *as it is now*: disable the account or change
+its roles and the token follows at once, and it sees only what you see. Changing your password, an administrator resetting it or your
+two-factor, or disabling the account ends **all** your tokens. Send it as `Authorization: Bearer yxp_...`. At most ten are live per
+person, and each shows when it was last used, so a forgotten one is easy to spot.
+
+**Not here yet.** A QR code at setup (the key and the link are shown; a QR is a small follow-up), email password reset, and a team
+structure (so a manager sees only their reports). Failure counters live in memory, so a restart clears them.
 
 ### Accounting journals
 
@@ -515,6 +513,16 @@ yoraito-expenses serve                      # the daemon must be running
 { "mcpServers": { "yoraito-expenses": {
     "command": "yoraito-expenses-mcp",
     "env": { "YORAITO_MCP_USER": "alice" } } } }
+```
+
+With per-user sign-in on (`YORAITO_EXPENSES_AUTH=users`) the install key opens nothing, so use an access token instead: create a
+**Read and propose** token on your account page and give it to the client as `YORAITO_EXPENSES_TOKEN` (no `YORAITO_MCP_USER` needed).
+The client then acts as you, sees only what you see, and the daemon itself refuses anything beyond reading and proposing.
+
+```json
+{ "mcpServers": { "yoraito-expenses": {
+    "command": "yoraito-expenses-mcp",
+    "env": { "YORAITO_EXPENSES_TOKEN": "yxp_..." } } } }
 ```
 
 The AI can read expenses, budgets, spend totals and category suggestions, and can *propose* a new draft expense or a
