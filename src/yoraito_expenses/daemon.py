@@ -27,14 +27,8 @@ from yoraito_core.mcp.values import jsonable
 from yoraito_core.secretstore import KeyringSecretStore
 from yoraito_core.storage import SnapshotStore
 
-<<<<<<< HEAD
+from . import __version__, activity, ai_assist, auth_web, cards, evidence, export, journals as journals_mod, mailbox as mailbox_mod, notify, receipts, report_pdf, reports, snapshots, visibility, webauth
 from . import trips as trips_mod
-from . import __version__, activity, ai_assist, auth_web, cards, evidence, export, mailbox as mailbox_mod, notify, receipts, report_pdf, reports, snapshots, visibility, webauth
-from . import trips as trips_mod
-=======
-from . import journals as journals_mod
-from . import __version__, activity, ai_assist, auth_web, evidence, export, notify, receipts, report_pdf, reports, snapshots, visibility, webauth
->>>>>>> pr/47-accounting-export
 from .capture import ScanService, review
 from .duplicates import find_duplicates
 from .events import EventLog

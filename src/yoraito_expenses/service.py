@@ -21,7 +21,6 @@ from . import cards
 from . import delegations as dele
 from . import journals
 from . import trips
->>>>>>> pr/47-accounting-export
 from . import proposals as prop
 from . import states
 from .duplicates import find_duplicates
