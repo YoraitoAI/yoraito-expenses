@@ -533,6 +533,22 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
             return jsonable(svc.cancel_trip(actor, trip_id))
         raise HTTPException(404, f"unknown action {action!r}")
 
+    def card_view(viewer: Actor | None, only: str | None = None) -> dict:
+        """Card lines as this viewer may see them."""
+        lines = svc.card_lines()
+        seeing_all = viewer is None or visibility.sees_payments(roles_of(viewer))
+        rows = [ln for ln in lines.values() if seeing_all or ln["cardholder"] == viewer.user_id]
+        everything = svc.all()
+        readable = scope(viewer, list(everything.values()))
+        taken = {ln["expense_id"] for ln in lines.values() if ln["expense_id"]}
+        out = []
+        for ln in sorted(rows, key=lambda r: (r["date"], r["line_id"]), reverse=True):
+            mine = [e for e in readable if e["owner"] == ln["cardholder"]]
+            out.append(cards.present(ln, everything, mine, taken))
+        counts = {k: sum(1 for r in out if r["state"] == k) for k in ("matched", "suggested", "unmatched", "dismissed", "credit")}
+        counts["missing_receipt"] = sum(1 for r in out if r["missing_receipt"])
+        return {"lines": jsonable(out), "counts": counts}
+
     @app.get("/api/cards/lines")
     def card_lines(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
         """Card charges and what is left to do about each. Cardholders see their own; finance sees everyone's."""
