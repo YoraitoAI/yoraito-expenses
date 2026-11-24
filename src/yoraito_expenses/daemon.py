@@ -728,6 +728,16 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
             reply["hidden_duplicates"] = len(found) - len(reply["duplicates"])
         return reply
 
+    @app.get("/api/mailbox")
+    def mailbox_ledger(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Every message the receipts mailbox has looked at. Finance and admin see all of it; everyone else, only their own."""
+        if mailbox is None:
+            return {"enabled": False, "entries": []}
+        viewer = _viewer(x_yoraito_user, x_yoraito_roles)
+        everyone = viewer is None or bool(roles_of(viewer) & {"finance", "cfo", "admin"})
+        return {"enabled": True, "last_error": mailbox.last_error,
+                "entries": mailbox.ledger(None if everyone else viewer.user_id)}
+
     @app.get("/api/receipts/{sha256}/scan")
     def receipt_scan(sha256: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
         if receipts.find(sha256) is None or not receipt_readable(_viewer(x_yoraito_user, x_yoraito_roles), sha256):
