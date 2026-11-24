@@ -484,8 +484,29 @@ It is built for an inbox anyone can write to:
 - **Every message accounted for.** Each is processed once (Message-ID, and each file by SHA-256), and `GET /api/mailbox` lists every
   message seen and what happened to it (finance and admin see all; everyone else, their own). A mailbox that is down is retried.
 
-Not built yet: a screen for the list (the endpoint is there), OAuth for Gmail or Microsoft 365 (use an app password or a mailbox
-you control), and receipts in the message body rather than attached.
+**The Inbox screen** (offered in the navigation once the mailbox is set up) lists each message and what happened to it, with the
+receipt beside it and a **Make an expense** button that opens the usual capture form on that receipt, already read. Finance and
+admin see every message, including the rejected ones, to answer "did it arrive?"; they cannot open someone else's receipt until it
+is on an expense they may read.
+
+**A receipt written in the message** (an order confirmation with no attachment) is kept too: if the text has an amount and a money
+word, it is saved as a PDF of the message text (HTML reduced to plain text; scripts, links and images dropped), then read like any
+other receipt. Ordinary chat is not kept.
+
+**Gmail and Microsoft 365** sign in with OAuth instead of a password. Create an OAuth client in your Google Cloud or Entra (Azure)
+tenant (a *desktop / public client*, with a `http://127.0.0.1` redirect), then set
+`YORAITO_EXPENSES_IMAP_AUTH=google` (or `microsoft`), `..._IMAP_USER`, `..._IMAP_OAUTH_CLIENT_ID`, `..._IMAP_SENDERS`, and for
+Microsoft `..._IMAP_OAUTH_TENANT` (your tenant id; default `common`). Google clients also need `..._IMAP_OAUTH_CLIENT_SECRET`.
+`HOST` defaults to `imap.gmail.com` / `outlook.office365.com`. Then run once, with the same settings:
+
+    yoraito-expenses mailbox-authorize
+
+It opens the consent page (read-only mailbox access, authorisation code with PKCE), and keeps only a refresh token in a file only you
+can read (`mailbox-oauth.json`); restart the daemon afterwards. The daemon trades it for short-lived tokens and logs in with
+XOAUTH2. Provider addresses are fixed in code. If access is revoked, the Inbox says so and the same command fixes it. Google
+accounts in "testing" mode expire refresh tokens after 7 days: publish the app internally, or use a Workspace-internal client.
+Tested against a fake provider and a recording IMAP server; **not yet exercised against live Google or Microsoft accounts**, which
+needs your own OAuth client.
 
 ### Connect an AI client (MCP)
 

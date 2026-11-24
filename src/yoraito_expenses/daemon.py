@@ -542,19 +542,32 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         data = await file.read(receipts.MAX_BYTES + 1)  # never buffer more than the cap
         stored = receipts.store(data)
         status = scans.submit(stored)
+        if auth_web.current_identity.get() is not None and actor.user_id not in {
+                e["actor"] for e in svc.log.read(stored.sha256) if e["type"] == "receipt.uploaded"}:
+            svc.log.append("receipt.uploaded", stored.sha256, actor.user_id, {})  # so they can read it before it is on an expense
+        return describe_receipt(actor, stored, status)
+
+    def describe_receipt(actor: Actor, stored, status: str) -> dict:
+        """What a person is told about a stored receipt: its type, reading status and any other expense it is already on."""
         everything = list(svc.all().values())
         found = [m.to_dict() for m in find_duplicates({"receipt_sha256": stored.sha256}, everything)]
         reply = {"sha256": stored.sha256, "media_type": stored.media_type, "already_stored": stored.already_stored,
                  "scan_status": status, "duplicates": found}
         if auth_web.current_identity.get() is not None:
-            # Signed in: remember who uploaded it (so they can read it before it is on an expense), and tell them of a
-            # duplicate on an expense they cannot read without saying whose it is. A double claim must still be caught.
-            if actor.user_id not in {e["actor"] for e in svc.log.read(stored.sha256) if e["type"] == "receipt.uploaded"}:
-                svc.log.append("receipt.uploaded", stored.sha256, actor.user_id, {})
+            # Signed in: tell them of a duplicate on an expense they cannot read without saying whose it is.
+            # A double claim must still be caught.
             seen = {e["id"] for e in scope(actor, everything)}
             reply["duplicates"] = [m for m in found if m["expense_id"] in seen]
             reply["hidden_duplicates"] = len(found) - len(reply["duplicates"])
         return reply
+
+    @app.get("/api/receipts/{sha256}")
+    def receipt_info(sha256: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """An already-stored receipt (one that came by email, say) described as an upload is, so it can start an expense."""
+        found = receipts.find(sha256)
+        if found is None or not receipt_readable(_viewer(x_yoraito_user, x_yoraito_roles), sha256):
+            raise NotFound(f"no receipt {sha256[:12]}")
+        return describe_receipt(_actor(x_yoraito_user, x_yoraito_roles), found, scans.status(sha256)["status"])
 
     @app.get("/api/mailbox")
     def mailbox_ledger(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
@@ -714,7 +727,7 @@ def run(host: str = "127.0.0.1", port: int = 8787) -> None:
     svc = default_service()
     scans = ScanService()
     mailbox = None
-    box = mailbox_mod.from_env(dict(os.environ))
+    box = mailbox_mod.from_env(dict(os.environ), data_root() / "mailbox-oauth.json")
     if box is not None:
         def record(user: str, stored) -> None:  # a forwarded receipt is that person's upload, scanned, never an expense
             if user not in {e["actor"] for e in svc.log.read(stored.sha256) if e["type"] == "receipt.uploaded"}:

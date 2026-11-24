@@ -23,13 +23,14 @@ import os
 import re
 import threading
 from dataclasses import dataclass, field
+from html.parser import HTMLParser
 from email import policy
 from email.message import EmailMessage
 from email.utils import parseaddr
 from pathlib import Path
 from typing import Callable
 
-from . import receipts
+from . import mailbox_oauth, receipts
 
 INTERVAL = 300.0
 MAX_MESSAGE_BYTES = 25 * 1024 * 1024
@@ -45,6 +46,7 @@ class Config:
     user: str
     password: str = field(repr=False)
     senders: dict[str, str]
+    oauth: mailbox_oauth.OAuth | None = None  # Gmail / Microsoft 365: no password, XOAUTH2 instead
     port: int = 993
     folder: str = "INBOX"
     tls: bool = True
@@ -52,16 +54,20 @@ class Config:
     interval: float = INTERVAL
 
 
-def from_env(env: dict[str, str]) -> Config | None:
+def from_env(env: dict[str, str], token_file: Path | None = None) -> Config | None:
     """``None`` when no mailbox is configured. A half-configured or unsafe one stops startup with a clear message."""
     p = "YORAITO_EXPENSES_IMAP_"
-    host = (env.get(p + "HOST") or "").strip()
+    mode = (env.get(p + "AUTH") or "password").strip().lower()
+    if mode not in ("password", *mailbox_oauth.PROVIDERS):
+        raise SystemExit(f"{p}AUTH must be password, google or microsoft, not {mode!r}")
+    host = (env.get(p + "HOST") or "").strip() or (mailbox_oauth.DEFAULT_HOST.get(mode, "") if mode != "password" else "")
     if not host:
         return None
     tls = (env.get(p + "TLS") or "1").strip() != "0"
     if not tls and host not in ("localhost", "127.0.0.1", "::1"):
         raise SystemExit("A mailbox over the network must use TLS. YORAITO_EXPENSES_IMAP_TLS=0 is for localhost only.")
-    missing = [n for n in ("USER", "PASSWORD", "SENDERS") if not (env.get(p + n) or "").strip()]
+    need = ["USER", "SENDERS"] + (["PASSWORD"] if mode == "password" else ["OAUTH_CLIENT_ID"])
+    missing = [n for n in need if not (env.get(p + n) or "").strip()]
     if missing:
         raise SystemExit("The mailbox is half set up. Also set: " + ", ".join(p + n for n in missing))
     senders: dict[str, str] = {}
@@ -75,8 +81,100 @@ def from_env(env: dict[str, str]) -> Config | None:
         interval = float(env.get(p + "INTERVAL") or INTERVAL)
     except ValueError:
         raise SystemExit(f"{p}PORT and {p}INTERVAL must be numbers") from None
-    return Config(host, env[p + "USER"], env[p + "PASSWORD"], senders, port, (env.get(p + "FOLDER") or "INBOX").strip(),
-                  tls, (env.get(p + "REQUIRE_AUTH") or "1").strip() != "0", max(30.0, interval))
+    oauth = None
+    if mode != "password":
+        oauth = mailbox_oauth.OAuth(mode, env[p + "OAUTH_CLIENT_ID"].strip(), (env.get(p + "OAUTH_CLIENT_SECRET") or "").strip(),
+                                    (env.get(p + "OAUTH_TENANT") or "common").strip(), token_file)
+    return Config(host, env[p + "USER"], env.get(p + "PASSWORD", ""), senders, oauth, port,
+                  (env.get(p + "FOLDER") or "INBOX").strip(), tls, (env.get(p + "REQUIRE_AUTH") or "1").strip() != "0",
+                  max(30.0, interval))
+
+
+MAX_BODY_CHARS = 20000
+_AMOUNT = re.compile(r"\d[\d.,]*[.,]\d{2}\b")
+_MONEYWORD = re.compile(r"[$€£₹]|\b(total|amount|paid|receipt|invoice|order|payment|charged)\b", re.I)
+_BLOCKS = {"p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "table", "section"}
+_HIDDEN = ("script", "style", "head", "title")
+
+
+class _Text(HTMLParser):
+    """HTML to plain text. Scripts, styles and the head are dropped; links, images and attributes are never looked at."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.out: list[str] = []
+        self.skip = 0
+
+    def handle_starttag(self, tag, attrs) -> None:
+        if tag in _HIDDEN:
+            self.skip += 1
+        elif tag in _BLOCKS:
+            self.out.append("\n")
+
+    def handle_endtag(self, tag) -> None:
+        if tag in _HIDDEN and self.skip:
+            self.skip -= 1
+        elif tag in _BLOCKS:
+            self.out.append("\n")
+
+    def handle_data(self, data) -> None:
+        if not self.skip:
+            self.out.append(data)
+
+
+def body_text(msg: EmailMessage) -> str:
+    """The readable text of the message body (plain preferred, HTML stripped), capped. Empty if there is none."""
+    part = msg.get_body(preferencelist=("plain", "html"))
+    if part is None:
+        return ""
+    try:
+        text = part.get_content()
+    except Exception:  # noqa: BLE001 - an undecodable body is just no body
+        return ""
+    if part.get_content_type() == "text/html":
+        parser = _Text()
+        try:
+            parser.feed(text[:500_000])
+        except Exception:  # noqa: BLE001
+            return ""
+        text = "".join(parser.out)
+    text = re.sub(r"[ \t\r\f\v]+", " ", text)
+    return re.sub(r"\n\s*\n+", "\n\n", text).strip()[:MAX_BODY_CHARS]
+
+
+def looks_like_receipt(text: str) -> bool:
+    """An order confirmation has an amount and a word or symbol that says it is money. Chat does not."""
+    return bool(_AMOUNT.search(text) and _MONEYWORD.search(text))
+
+
+def render_body_pdf(text: str, *, sender: str, subject: str, date: str) -> bytes:
+    """A PDF of the email, so a receipt written in the message body is a file like any other (hashed, scanned, kept)."""
+    import io
+
+    from . import report_pdf as rp
+
+    rp._reportlab()
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
+
+    regular, bold = rp.register_fonts()
+    supported = rp.font_codepoints()
+
+    def safe(t: str) -> str:
+        return rp.esc(rp.printable(t, supported)[0])
+
+    body = ParagraphStyle("b", fontName=regular, fontSize=10, leading=13)
+    head = ParagraphStyle("h", fontName=bold, fontSize=13, leading=16)
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, invariant=1, title="Email receipt", author="yoraito-expenses")
+    flow = [Paragraph("Email receipt (text of the message)", head), Spacer(1, 6),
+            Paragraph(f"<b>From:</b> {safe(sender)}<br/><b>Date:</b> {safe(date)}<br/><b>Subject:</b> {safe(subject)}", body),
+            Spacer(1, 10)]
+    for line in text.split("\n"):
+        flow.append(Paragraph(safe(line) or "&nbsp;", body))
+    doc.build(flow)
+    return buf.getvalue()
 
 
 def attachments(msg: EmailMessage) -> list[bytes]:
@@ -113,6 +211,7 @@ class Mailbox:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self.last_error = ""
+        self.tokens = mailbox_oauth.TokenSource(config.oauth) if config.oauth else None
 
     # ── state ──
     def _load(self) -> dict:
@@ -157,6 +256,14 @@ class Mailbox:
             entry["outcome"] = "rejected-unauthenticated"
             return entry
         files = attachments(msg)
+        if not files:  # a receipt written in the message itself (an order confirmation): kept as a PDF of its text
+            text = body_text(msg)
+            if looks_like_receipt(text):
+                try:
+                    files = [render_body_pdf(text, sender=sender, subject=entry["subject"], date=entry["date"])]
+                    entry["from_body"] = True
+                except Exception:  # noqa: BLE001 - no PDF support or font: treat as no receipt, never crash
+                    files = []
         if not files:
             entry["outcome"] = "no-receipt-attached"
             return entry
@@ -181,7 +288,11 @@ class Mailbox:
             client = self.connect()
             seen = 0
             try:
-                client.login(self.config.user, self.config.password)
+                if self.tokens is not None:
+                    token = self.tokens.access_token()
+                    client.authenticate("XOAUTH2", lambda _: mailbox_oauth.xoauth2(self.config.user, token))
+                else:
+                    client.login(self.config.user, self.config.password)
                 status, _ = client.select(self.config.folder, readonly=True)  # EXAMINE: nothing can be changed
                 if status != "OK":
                     raise RuntimeError(f"cannot open folder {self.config.folder!r}")

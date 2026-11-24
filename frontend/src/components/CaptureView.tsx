@@ -47,7 +47,7 @@ function useScan(sha: string | null, identity: Identity): ScanResponse | null {
   return state;
 }
 
-export function CaptureView({ identity }: { identity: Identity }) {
+export function CaptureView({ identity, receipt }: { identity: Identity; receipt?: string }) {
   const [config, setConfig] = useState<Config | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [upload, setUpload] = useState<UploadResult | null>(null);
@@ -60,6 +60,14 @@ export function CaptureView({ identity }: { identity: Identity }) {
   // The AI model's reading, only ever asked for by a click and only when the company turned AI help on.
   const [assist, setAssist] = useState<AssistResult | null>(null);
   const [assisting, setAssisting] = useState(false);
+
+  // Coming from the Inbox: the receipt is already stored, so start from it as if it had just been uploaded.
+  useEffect(() => {
+    setUpload(null);
+    setAssist(null);
+    if (!receipt) return;
+    api<UploadResult>(`/api/receipts/${receipt}`, identity).then(setUpload).catch((e: Error) => setError(e.message));
+  }, [receipt]);
 
   useEffect(() => {
     api<Config>("/api/config", identity).then(setConfig).catch((e: Error) => setError(e.message));

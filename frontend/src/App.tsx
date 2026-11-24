@@ -6,6 +6,7 @@ import { type SessionUser, isAdmin, toIdentity } from "./auth";
 import { BudgetsPage } from "./components/BudgetsPage";
 import { ActivityPage } from "./components/ActivityPage";
 import { CaptureView } from "./components/CaptureView";
+import { MailboxPage } from "./components/MailboxPage";
 import { CategoriesPage } from "./components/CategoriesPage";
 import { ChangePasswordForm } from "./components/ChangePasswordForm";
 import { TwoFactorPanel } from "./components/TwoFactorPanel";
@@ -62,6 +63,13 @@ export default function App({ session }: { session?: Session }) {
   useEffect(() => {
     api<Config>("/api/config", identity).then(setConfig).catch(() => setConfig(null));
   }, []);
+  // "Inbox" is offered only where receipts by email is set up; asked again when someone signs in as another person.
+  const [mailboxOn, setMailboxOn] = useState(false);
+  useEffect(() => {
+    api<{ enabled: boolean }>("/api/mailbox", identity)
+      .then((m) => setMailboxOn(m.enabled))
+      .catch(() => setMailboxOn(false));
+  }, [identity.user]);
   // How many AI suggestions are waiting for this person, shown beside "Proposals". Re-read on every page change.
   const [waiting, setWaiting] = useState(0);
   const rolesKey = identity.roles.join(",");
@@ -103,7 +111,8 @@ export default function App({ session }: { session?: Session }) {
   // Signed in, only offer the pages this person's roles can use (the daemon enforces it either way); admins also get Users.
   const roles = session ? session.user.roles : identity.roles;
   const offered = session ? NAV.filter((item) => canOpen(item.href, roles)) : NAV;
-  const nav = session && isAdmin(session.user) ? [...offered, { label: "Users", href: "#/users", pages: ["users"] as Route["page"][] }] : offered;
+  const withInbox = mailboxOn ? [...offered, { label: "Inbox", href: "#/mailbox", pages: ["mailbox"] as Route["page"][] }] : offered;
+  const nav = session && isAdmin(session.user) ? [...withInbox, { label: "Users", href: "#/users", pages: ["users"] as Route["page"][] }] : withInbox;
 
   return (
     <div className="min-h-screen">
@@ -153,7 +162,9 @@ export default function App({ session }: { session?: Session }) {
       )}
       <main className="mx-auto max-w-6xl px-4 py-8">
         {route.page === "new" ? (
-          <CaptureView identity={acting} />
+          <CaptureView identity={acting} receipt={route.receipt} />
+        ) : route.page === "mailbox" ? (
+          <MailboxPage identity={identity} />
         ) : route.page === "queue" ? (
           <QueuePage identity={acting} segregation={segregation} />
         ) : route.page === "proposals" ? (

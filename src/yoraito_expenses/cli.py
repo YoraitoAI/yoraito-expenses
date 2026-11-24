@@ -66,7 +66,26 @@ def main(argv: list[str] | None = None) -> int:
     ai.add_argument("--cache", default=None, help="folder of cached OCR output, to skip re-running OCR")
     ai.add_argument("--report", default=None, help="write the JSON report here")
 
+    mb = sub.add_parser("mailbox-authorize", help="Let the daemon read a Gmail or Microsoft 365 receipts mailbox (one-off browser sign-in)")
+    mb.add_argument("--no-browser", action="store_true", help="print the address instead of opening it")
+
     args = parser.parse_args(argv)
+    if args.command == "mailbox-authorize":
+        import os
+
+        from . import mailbox, mailbox_oauth
+        from .paths import data_root
+
+        try:
+            cfg = mailbox.from_env(dict(os.environ), data_root() / "mailbox-oauth.json")
+            if cfg is None or cfg.oauth is None:
+                print("Set YORAITO_EXPENSES_IMAP_AUTH=google (or microsoft), ..._IMAP_USER, ..._IMAP_OAUTH_CLIENT_ID and ..._IMAP_SENDERS first.")
+                return 2
+            mailbox_oauth.authorize(cfg.oauth, login_hint=cfg.user, open_browser=not args.no_browser)
+        except mailbox_oauth.OAuthError as exc:
+            print(f"Not authorised: {exc}")
+            return 1
+        return 0
     if args.command == "user":
         from .user_cli import run as run_user
 

@@ -82,3 +82,16 @@ describe("parseRoute", () => {
     expect(parseRoute("#/expenses/%E0%A4%A")).toEqual({ page: "list" });
   });
 });
+
+describe("mailbox routes", () => {
+  const sha = "a".repeat(64);
+  it("opens the inbox, and a new expense from a stored receipt", () => {
+    expect(parseRoute("#/mailbox")).toEqual({ page: "mailbox" });
+    expect(parseRoute("#/new")).toEqual({ page: "new" });
+    expect(parseRoute(`#/new?receipt=${sha}`)).toEqual({ page: "new", receipt: sha });
+  });
+  it("ignores a receipt that is not a sha-256, so nothing odd reaches an API path", () => {
+    expect(parseRoute("#/new?receipt=../../etc")).toEqual({ page: "list" });
+    expect(parseRoute(`#/new?receipt=${sha}x`)).toEqual({ page: "list" });
+  });
+});
