@@ -51,6 +51,11 @@ function Row({ u, me, identity, onChanged, onError }: { u: SessionUser; me: stri
         {u.user_id === me && <span className="rounded-full bg-action-soft px-2 py-0.5 text-xs text-action">you</span>}
         {u.disabled && <span className="rounded-full bg-bad-soft px-2 py-0.5 text-xs text-bad">disabled</span>}
         {u.must_change_password && <span className="rounded-full bg-warn-soft px-2 py-0.5 text-xs text-warn">must choose a new password</span>}
+        {u.mfa_enabled ? (
+          <span className="rounded-full bg-ok-soft px-2 py-0.5 text-xs text-ok">two-factor on</span>
+        ) : (
+          u.mfa_required && <span className="rounded-full bg-warn-soft px-2 py-0.5 text-xs text-warn">two-factor not set up yet</span>
+        )}
       </div>
       <RoleBoxes value={roles} onChange={setRoles} disabled={busy} />
       <div className="flex flex-wrap items-center gap-2">
@@ -63,6 +68,16 @@ function Row({ u, me, identity, onChanged, onError }: { u: SessionUser; me: stri
         <button className={btn} disabled={busy} onClick={() => run(`${base}/unlock`)}>
           Unlock
         </button>
+        {u.mfa_enabled && (
+          <button
+            className={btn}
+            disabled={busy}
+            title="For a lost phone and lost recovery codes. They are signed out and set it up again."
+            onClick={() => window.confirm(`Reset two-factor for ${u.user_id}? They will be signed out and must set it up again.`) && run(`${base}/mfa/reset`)}
+          >
+            Reset two-factor
+          </button>
+        )}
         <button className={btn} disabled={busy} onClick={() => run(`${base}/${u.disabled ? "enable" : "disable"}`)}>
           {u.disabled ? "Enable" : "Disable"}
         </button>

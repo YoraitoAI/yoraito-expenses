@@ -28,7 +28,7 @@ export function requestHeaders(identity: Identity, body?: BodyInit | null): Reco
 /** Tell the app that this call came back unauthenticated, or that the account must change its password first, so it can
  * drop back to the sign-in page (or the forced change). The app only acts on it when per-user sign-in is on. */
 function announceAuth(status: number, body: { code?: unknown } | null): void {
-  if (status === 401 || (status === 403 && body?.code === "password_change_required")) {
+  if (status === 401 || (status === 403 && (body?.code === "password_change_required" || body?.code === "mfa_enrolment_required"))) {
     window.dispatchEvent(new Event("yoraito:signed-out"));
   }
 }

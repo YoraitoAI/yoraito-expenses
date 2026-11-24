@@ -165,3 +165,29 @@ def test_a_created_administrator_can_sign_in_over_http_end_to_end(tmp_path, svc)
     made = client.post("/api/users", json={"user_id": "alice", "password": "another long passphrase", "roles": []})
     assert made.status_code == 201
     assert json.loads((tmp_path / "auth" / "users.json").read_text())["users"]["alice"]["must_change_password"] is True
+
+
+def test_mfa_reset_clears_two_factor_from_the_machine_for_a_lost_phone(tmp_path):
+    from yoraito_core.crypto import EnvelopeCipher, StaticKeyProvider
+
+    from yoraito_expenses import totp
+
+    log = EventLog(tmp_path / "events.jsonl")
+    audit = lambda kind, subject, actor, payload: log.append(kind, f"user:{subject}", actor, payload)  # noqa: E731
+    cipher = EnvelopeCipher(StaticKeyProvider({"k": b"k" * 32}, "k"))
+    daemon_side = UserStore(tmp_path / "auth", b"p", cipher=cipher, audit=audit)
+    daemon_side.create("alice", PW, [], must_change=False)
+    setup = daemon_side.mfa_begin("alice")
+    daemon_side.mfa_enable("alice", totp.code_at(totp.from_base32(setup["secret"]), __import__("time").time()))
+    token = daemon_side.open_session("alice")
+    assert daemon_side.get("alice").mfa_enabled
+
+    cli_side = UserStore(tmp_path / "auth", b"", audit=audit)  # the command has no cipher: clearing needs none
+    out = []
+    code = run(args(user_command="mfa-reset", name="alice"), store=cli_side, out=out.append, running=lambda port: False)
+    assert code == 0 and "two-factor cleared" in out[0]
+    assert daemon_side.get("alice").mfa_enabled is False and daemon_side.resolve(token) is None
+    assert log.read()[-1]["type"] == "user.mfa_reset" and log.read()[-1]["actor"] == "operator"
+    out.clear()
+    assert run(args(user_command="mfa-reset", name="ghost"), store=cli_side, out=out.append, running=lambda port: False) == 1
+    assert out[0].startswith("error:")

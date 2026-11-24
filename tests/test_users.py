@@ -413,4 +413,19 @@ def test_a_stale_lock_from_a_dead_process_does_not_block_forever(store, tmp_path
 
 def test_public_view_never_includes_a_credential(store):
     shown = store.get("admin").public()
-    assert set(shown) == {"user_id", "display_name", "roles", "disabled", "must_change_password"}
+    assert set(shown) == {"user_id", "display_name", "roles", "disabled", "must_change_password", "mfa_enabled", "mfa_required", "recovery_codes_remaining"}
+
+
+def test_sessions_ended_by_another_process_are_no_longer_honoured_by_a_running_one(store, tmp_path, clock):
+    """`yoraito-expenses user ...` runs in another process: a session it ends must stop working in the daemon at once."""
+    token = store.open_session("admin")
+    assert store.resolve(token)
+    other = UserStore(tmp_path, b"pepper-for-tests", clock=clock)
+    assert other.revoke_user("admin") == 1
+    assert store.resolve(token) is None
+
+
+def test_a_session_another_process_opened_is_honoured_without_a_restart(store, tmp_path, clock):
+    other = UserStore(tmp_path, b"pepper-for-tests", clock=clock)
+    token = other.open_session("admin")
+    assert store.resolve(token).user_id == "admin"

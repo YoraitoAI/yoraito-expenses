@@ -3,6 +3,7 @@ import App from "../App";
 import { type SessionUser, getMe, getMode, logout, SIGNED_OUT_EVENT } from "../auth";
 import { btn, notice } from "../ui/styles";
 import { ChangePasswordForm } from "./ChangePasswordForm";
+import { TwoFactorPanel } from "./TwoFactorPanel";
 import { LoginPage } from "./LoginPage";
 
 type State =
@@ -70,11 +71,12 @@ export function AuthGate() {
           }}
         />
       );
-    case "in":
-      return state.user.must_change_password ? (
-        <ChangePasswordForm forced user={state.user} onChanged={(user) => setState({ kind: "in", user })} onSignOut={() => void signOut()} />
-      ) : (
-        <App session={{ user: state.user, signOut: () => void signOut(), onChanged: (user) => setState({ kind: "in", user }) }} />
-      );
+    case "in": {
+      const changed = (user: SessionUser) => setState({ kind: "in", user });
+      if (state.user.must_change_password) return <ChangePasswordForm forced user={state.user} onChanged={changed} onSignOut={() => void signOut()} />;
+      // a role that requires two-factor sign-in can do nothing else until it is set up
+      if (state.user.mfa_required && !state.user.mfa_enabled) return <TwoFactorPanel forced user={state.user} onChanged={changed} onSignOut={() => void signOut()} />;
+      return <App session={{ user: state.user, signOut: () => void signOut(), onChanged: changed }} />;
+    }
   }
 }

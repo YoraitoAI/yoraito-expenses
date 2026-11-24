@@ -38,13 +38,33 @@ def main(argv: list[str] | None = None) -> int:
     ev.add_argument("--cache", default=None, help="folder for cached engine output")
     ev.add_argument("--report", default=None, help="write the JSON report here")
 
-    ai = sub.add_parser("ai-eval", help="Measure the configured AI model on a CORD-v2 parquet file (needs YORAITO_EXPENSES_AI)")
-    ai.add_argument("dataset")
-    ai.add_argument("--limit", type=int, default=20)
-    ai.add_argument("--cache", default=None, help="folder of cached OCR output, to skip re-running OCR")
-    ai.add_argument("--report", default=None, help="write the JSON report here")
+    usr = sub.add_parser("user", help="Create and manage accounts for per-user sign-in (stop the daemon first)")
+    usr.add_argument("--port", type=int, default=8787, help="the daemon's port, only to check it is stopped")
+    users_sub = usr.add_subparsers(dest="user_command")
+    add = users_sub.add_parser("add", help="Create an account (the password is asked for, hidden)")
+    add.add_argument("name")
+    add.add_argument("--role", action="append", choices=["manager", "finance", "cfo", "admin"], help="repeat for several; employee is implied")
+    add.add_argument("--display-name", default="")
+    add.add_argument("--password-stdin", action="store_true", help="read the password from standard input (for scripts)")
+    add.add_argument("--must-change", action="store_true", help="make them choose a new password at first sign-in")
+    users_sub.add_parser("list", help="List accounts")
+    passwd = users_sub.add_parser("passwd", help="Set a new password for an account (ends its sessions, clears a lock)")
+    passwd.add_argument("name")
+    passwd.add_argument("--password-stdin", action="store_true")
+    passwd.add_argument("--must-change", action="store_true")
+    roles = users_sub.add_parser("roles", help="Replace an account's roles")
+    roles.add_argument("name")
+    roles.add_argument("roles", nargs="*", help="manager, finance, cfo, admin (employee is implied)")
+    for name, text in (("disable", "Disable an account and end its sessions"), ("enable", "Enable an account again"),
+                       ("unlock", "Clear an account's failed-attempt lock"),
+                       ("mfa-reset", "Clear an account's two-factor sign-in (lost phone and recovery codes) and end its sessions")):
+        users_sub.add_parser(name, help=text).add_argument("name")
 
     args = parser.parse_args(argv)
+    if args.command == "user":
+        from .user_cli import run as run_user
+
+        return run_user(args)
     if args.command == "serve":
         from .daemon import run
 
@@ -91,31 +111,5 @@ def main(argv: list[str] | None = None) -> int:
             Path(args.report).parent.mkdir(parents=True, exist_ok=True)
             Path(args.report).write_text(json.dumps(report.to_dict(), indent=2), encoding="utf-8")
         return 0
-    if args.command == "ai-eval":
-        import os
-        from pathlib import Path
-
-        from . import ai_assist
-        from .ai_eval import evaluate as evaluate_ai
-
-        try:
-            settings = ai_assist.settings_from_env(dict(os.environ))
-        except ai_assist.AiConfigError as exc:
-            print(f"error: {exc}")
-            return 1
-        if settings is None:
-            print("error: AI help is off. Set YORAITO_EXPENSES_AI=local (or cloud) and YORAITO_EXPENSES_LLM_MODEL first.")
-            return 1
-        assistant = ai_assist.Assistant(ai_assist.build_llm(settings, dict(os.environ)), settings)
-        report = evaluate_ai(Path(args.dataset), assistant, args.limit, Path(args.cache) if args.cache else None,
-                             progress=lambda r: print(".", end="", flush=True))
-        print()
-        print(report.render(settings.model, settings.local))
-        for line in sorted(set(report.failures))[:3]:
-            print("failure:", line)
-        if args.report:
-            Path(args.report).parent.mkdir(parents=True, exist_ok=True)
-            Path(args.report).write_text(json.dumps(report.to_dict(), indent=2), encoding="utf-8")
-        return 0 if report.model_failed < report.labelled else 1
     parser.print_help()
     return 0
