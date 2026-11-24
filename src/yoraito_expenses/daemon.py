@@ -581,6 +581,10 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         except LLMError as exc:
             raise HTTPException(502, f"the AI model could not be reached or answered badly: {exc}") from None
         desc = assistant.describe()
+        # Audit: who used which model, whether it was local, how much text, which fields came back. Never the text or reply.
+        svc.log.append("ai.assist", sha256, actor.user_id, {"provider": desc["provider"], "model": desc["model"],
+                                                            "local": desc["local"], "chars": result["chars"],
+                                                            "fields": sorted(result["fields"]), "dropped": len(result["dropped"])})
         return {**ai_assist.as_suggestions(result, desc, scan), "dropped": result["dropped"], "ai": desc}
 
     @app.get("/api/receipts/{sha256}/file")
