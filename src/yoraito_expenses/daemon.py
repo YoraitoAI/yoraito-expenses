@@ -27,9 +27,14 @@ from yoraito_core.mcp.values import jsonable
 from yoraito_core.secretstore import KeyringSecretStore
 from yoraito_core.storage import SnapshotStore
 
+<<<<<<< HEAD
 from . import trips as trips_mod
 from . import __version__, activity, ai_assist, auth_web, cards, evidence, export, mailbox as mailbox_mod, notify, receipts, report_pdf, reports, snapshots, visibility, webauth
 from . import trips as trips_mod
+=======
+from . import journals as journals_mod
+from . import __version__, activity, ai_assist, auth_web, evidence, export, notify, receipts, report_pdf, reports, snapshots, visibility, webauth
+>>>>>>> pr/47-accounting-export
 from .capture import ScanService, review
 from .duplicates import find_duplicates
 from .events import EventLog
@@ -356,6 +361,48 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
             raise HTTPException(501, str(exc)) from None
         return Response(body, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": 'attachment; filename="expenses.xlsx"'})
+
+    def _accounting_only(user: str | None, roles: str | None) -> None:
+        # Checked against the caller's roles in either mode: journals are money, so even the claimed-identity mode asks.
+        if not (roles_of(_actor(user, roles)) & svc.ACCOUNTING_ROLES):
+            raise PolicyError("only finance can use the accounting journals")
+
+    def _payable() -> str | None:
+        return (os.environ.get("YORAITO_GL_PAYABLE") or "").strip() or None
+
+    @app.get("/api/journals")
+    def list_journals(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Past journals, and what is waiting to go into the next one (finance only)."""
+        _accounting_only(x_yoraito_user, x_yoraito_roles)
+        payable = _payable()
+        waiting, skipped = svc.journal_ready(payable or "unset")
+        past = sorted(svc.journals().values(), key=lambda j: (j["created_at"], j["journal_id"]), reverse=True)
+        return jsonable({"payable_account": payable, "formats": list(journals_mod.FORMATS),
+                         "waiting": {"count": len(waiting), "total": sum((Decimal(ln["debit"]) for e in waiting for ln in e["lines"]), Decimal(0))},
+                         "skipped": skipped, "journals": [{k: v for k, v in j.items() if k != "entries"} for j in past]})
+
+    @app.post("/api/journals")
+    def create_journal(body: dict = Body(...), x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Put every approved expense not yet exported into a new journal. Each expense goes into one journal, once."""
+        try:
+            lo = date.fromisoformat(body["start"]) if body.get("start") else None
+            hi = date.fromisoformat(body["end"]) if body.get("end") else None
+        except ValueError:
+            raise HTTPException(422, "start and end must be dates like 2026-11-30") from None
+        return jsonable(svc.create_journal(_actor(x_yoraito_user, x_yoraito_roles), str(body.get("format", "csv")), _payable(), lo, hi))
+
+    @app.get("/api/journals/{journal_id}/download")
+    def download_journal(journal_id: str, date_format: str | None = None, x_yoraito_user: str | None = Header(None),
+                         x_yoraito_roles: str | None = Header(None)):
+        _accounting_only(x_yoraito_user, x_yoraito_roles)
+        found = svc.journals().get(journal_id)
+        if found is None:
+            raise NotFound(f"no journal {journal_id}")
+        text = journals_mod.render(found, found["format"], date_format)
+        ext = {"csv": "csv", "xero": "csv", "quickbooks": "iif"}[found["format"]]
+        return Response(("\ufeff" + text if ext == "csv" else text).encode("utf-8"),
+                        media_type="text/csv; charset=utf-8" if ext == "csv" else "text/plain; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{journal_id}-{found["format"]}.{ext}"'})
 
     @app.get("/api/exports/report.pdf")
     def export_report_pdf(status: str | None = None, start: str | None = None, end: str | None = None,

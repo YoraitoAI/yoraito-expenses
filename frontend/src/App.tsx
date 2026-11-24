@@ -5,8 +5,8 @@ import { canOpen } from "./access";
 import { type SessionUser, isAdmin, toIdentity } from "./auth";
 import { BudgetsPage } from "./components/BudgetsPage";
 import { ActivityPage } from "./components/ActivityPage";
+import { AccountingPage } from "./components/AccountingPage";
 import { CaptureView } from "./components/CaptureView";
-import { TripsPage } from "./components/TripsPage";
 import { CategoriesPage } from "./components/CategoriesPage";
 import { ChangePasswordForm } from "./components/ChangePasswordForm";
 import { TwoFactorPanel } from "./components/TwoFactorPanel";
@@ -31,11 +31,11 @@ import { btnPrimary } from "./ui/styles";
 const NAV: { label: string; href: string; pages: Route["page"][] }[] = [
   { label: "Expenses", href: "#/", pages: ["list", "expense"] },
   { label: "Waiting for me", href: "#/queue", pages: ["queue"] },
-  { label: "Trips", href: "#/trips", pages: ["trips"] },
   { label: "Activity", href: "#/activity", pages: ["activity"] },
   { label: "Proposals", href: "#/proposals", pages: ["proposals"] },
   { label: "Delegation", href: "#/delegation", pages: ["delegation"] },
   { label: "Reimbursements", href: "#/reimbursements", pages: ["reimbursements"] },
+  { label: "Accounting", href: "#/accounting", pages: ["accounting"] },
   { label: "Budgets", href: "#/budgets", pages: ["budgets"] },
   { label: "Spend", href: "#/reports", pages: ["reports"] },
   { label: "Categories", href: "#/categories", pages: ["categories"] },
@@ -156,8 +156,8 @@ export default function App({ session }: { session?: Session }) {
       <main className="mx-auto max-w-6xl px-4 py-8">
         {route.page === "new" ? (
           <CaptureView identity={acting} />
-        ) : route.page === "trips" ? (
-          <TripsPage identity={acting} currency={currency} />
+        ) : route.page === "accounting" ? (
+          <AccountingPage identity={acting} currency={currency} />
         ) : route.page === "queue" ? (
           <QueuePage identity={acting} segregation={segregation} />
         ) : route.page === "proposals" ? (

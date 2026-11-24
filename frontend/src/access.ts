@@ -4,6 +4,7 @@
 const NEEDS: Record<string, readonly string[]> = {
   "#/budgets": ["manager", "finance", "cfo", "admin"], // budgets are for those who approve or handle money
   "#/reimbursements": ["finance", "cfo", "admin"], // payment batches show every payout
+  "#/accounting": ["finance", "cfo", "admin"], // journals are the books
 };
 
 /** Whether a nav link is worth showing to someone with these roles. Links with no stated need are for everyone. */
