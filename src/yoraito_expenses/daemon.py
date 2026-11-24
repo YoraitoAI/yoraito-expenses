@@ -655,9 +655,34 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
     def list_categories():
         return jsonable(sorted(svc.categories().values(), key=lambda c: c["category_id"]))
 
+    ai_categories: dict[str, str | None] = {}  # vendor -> what the model said, so a vendor is sent at most once per run
+
+    def suggest_with_ai(who: Callable[[], Actor], vendor: str | None) -> dict | None:
+        """Rules and history first. Only when they know nothing, and AI is on, ask the model about the vendor name.
+        The answer is a low-confidence suggestion a person confirms; a failed call is simply no suggestion."""
+        own = svc.suggest_category(vendor)
+        if own is not None or assistant is None or not ai_assist.tidy_vendor(vendor):
+            return own
+        key = ai_assist.tidy_vendor(vendor).casefold()
+        if key not in ai_categories:
+            try:
+                ai_categories[key] = assistant.categorize(vendor, list(svc.categories().values()))
+            except (AiPolicyError, LLMError):
+                return None  # not remembered, so it is tried again later
+            desc = assistant.describe()
+            svc.log.append("ai.categorize", f"vendor:{key[:40]}", who().user_id,
+                           {"provider": desc["provider"], "model": desc["model"], "local": desc["local"],
+                            "answered": ai_categories[key] is not None})
+        found = ai_categories[key]
+        if found is None:
+            return None
+        where = "on this computer" if assistant.describe()["local"] else "by a cloud provider"
+        return {"category_id": found, "confidence": "low", "source": "ai",
+                "reason": f"suggested by the AI model ({assistant.describe()['model']}, run {where}) from the vendor name alone"}
+
     @app.get("/api/categories/suggest")
-    def suggest_category(vendor: str):
-        return {"vendor": vendor, "suggestion": svc.suggest_category(vendor)}
+    def suggest_category(vendor: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        return {"vendor": vendor, "suggestion": suggest_with_ai(lambda: _actor(x_yoraito_user, x_yoraito_roles), vendor)}
 
     @app.post("/api/categories")
     def set_category(body: dict = Body(...), x_yoraito_user: str | None = Header(None),
@@ -770,7 +795,7 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         state = scans.status(sha256)
         if state["status"] == "done":  # the vendor OCR read also gets a category suggestion
             vendor = state["result"].get("suggestion", {}).get("vendor", {}).get("value")
-            state = {**state, "category_suggestion": svc.suggest_category(vendor)}
+            state = {**state, "category_suggestion": suggest_with_ai(lambda: _actor(x_yoraito_user, x_yoraito_roles), vendor)}
         return state
 
     @app.post("/api/receipts/{sha256}/assist")

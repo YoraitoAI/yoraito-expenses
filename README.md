@@ -512,6 +512,17 @@ file**: import a small journal first. Not built: pushing entries straight into a
 connector write support in `yoraito-core`), tax codes (every line is "Tax Exempt"), and expenses paid by a company card posting to a
 card clearing account instead of the payable account.
 
+### AI help with receipts and categories (off unless you turn it on)
+
+Set `YORAITO_EXPENSES_AI` to `local` (a model on this computer, such as Ollama) or `cloud`, plus `YORAITO_EXPENSES_LLM_MODEL`
+(and `YORAITO_EXPENSES_LLM_API_KEY` for a cloud provider). `local` refuses any address that is not this computer.
+
+- **Reading a receipt:** an "AI help" button asks the model to read the OCR text. It fills only what OCR left blank.
+- **Category for a new vendor:** when no vendor rule and no earlier expense knows the vendor, the model is asked once per
+  vendor, sent **the vendor name only**, and may answer only with a category that exists. It shows as a low-confidence,
+  machine-made suggestion that a person confirms. It never saves, approves or pays anything.
+- Every use is recorded (who, which model, whether local), never the text or the answer.
+
 ### Trips
 
 Ask before you travel. Open **Trips**, give a name, where, the dates and (optionally) a budget in the company currency, and ask
