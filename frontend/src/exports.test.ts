@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canExportEvidence, evidenceUrl, exportUrl } from "./exports";
+import { canExportEvidence, evidenceUrl, exportUrl, pdfUrl } from "./exports";
 import type { Identity, Role } from "./identity";
 
 describe("exportUrl", () => {
@@ -28,5 +28,20 @@ describe("evidence pack", () => {
     expect(canExportEvidence(who("bob", "manager"))).toBe(false);
     expect(canExportEvidence(who("alice", "employee"))).toBe(false);
     expect(canExportEvidence(who(" ", "finance"))).toBe(false);
+  });
+});
+
+describe("PDF report", () => {
+  const who = (user: string, ...roles: Role[]): Identity => ({ user, roles });
+  it("asks for receipts only on behalf of someone who may see everyone's", () => {
+    expect(pdfUrl("", who("carol", "finance"))).toBe("/api/exports/report.pdf");
+    expect(pdfUrl("", who("root", "admin"))).toBe("/api/exports/report.pdf");
+    expect(pdfUrl("", who("alice", "employee"))).toBe("/api/exports/report.pdf?receipts=0");
+    expect(pdfUrl("", who("bob", "manager"))).toBe("/api/exports/report.pdf?receipts=0");
+  });
+  it("carries the status filter, escaped, with or without receipts", () => {
+    expect(pdfUrl("paid", who("carol", "finance"))).toBe("/api/exports/report.pdf?status=paid");
+    expect(pdfUrl("paid", who("alice", "employee"))).toBe("/api/exports/report.pdf?status=paid&receipts=0");
+    expect(pdfUrl("a&b", who("carol", "finance"))).toBe("/api/exports/report.pdf?status=a%26b");
   });
 });
