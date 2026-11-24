@@ -10,6 +10,10 @@ export interface SessionUser {
   roles: Role[];
   disabled: boolean;
   must_change_password: boolean;
+  mfa_enabled: boolean;
+  /** Their roles require two-factor sign-in, so until it is set up they can do nothing else. */
+  mfa_required: boolean;
+  recovery_codes_remaining: number;
 }
 
 /** A sign-in or account call the daemon refused, with a stable code and (for a lock-out) how long to wait. */
@@ -66,10 +70,60 @@ export async function getMe(): Promise<SessionUser | null> {
   return ((await response.json()) as { user: SessionUser }).user;
 }
 
-export async function login(user: string, password: string): Promise<SessionUser> {
+/** The password step: either signed in, or the password was right and a code is still needed (with the token to send it with). */
+export type LoginResult = { kind: "user"; user: SessionUser } | { kind: "code"; challenge: string };
+
+export async function login(user: string, password: string): Promise<LoginResult> {
   const response = await call("/api/auth/login", { method: "POST", body: JSON.stringify({ user: user.trim(), password }) });
   if (!response.ok) throw await failure(response, "Could not sign in.");
+  const body = (await response.json()) as { user?: SessionUser; mfa_required?: boolean; challenge?: string };
+  if (body.mfa_required && body.challenge) return { kind: "code", challenge: body.challenge };
+  return { kind: "user", user: body.user as SessionUser };
+}
+
+/** The second step: a code from the authenticator app, or a recovery code, with the token from the password step. */
+export async function completeCode(challenge: string, code: string): Promise<SessionUser> {
+  const response = await call("/api/auth/mfa", { method: "POST", body: JSON.stringify({ challenge, code }) });
+  if (!response.ok) throw await failure(response, "Could not check that code.");
   return ((await response.json()) as { user: SessionUser }).user;
+}
+
+export interface MfaSetup {
+  secret: string;
+  uri: string;
+  issuer: string;
+}
+
+async function post<T>(path: string, body: object | null, fallback: string): Promise<T> {
+  const response = await call(path, { method: "POST", body: body ? JSON.stringify(body) : undefined });
+  if (!response.ok) throw await failure(response, fallback);
+  return (await response.json()) as T;
+}
+
+/** Start enrolling: a new secret to add to an authenticator app. */
+export const mfaSetup = () => post<MfaSetup>("/api/auth/mfa/setup", null, "Could not start two-factor setup.");
+/** Finish enrolling with a code from the app. The recovery codes come back once, here, and are never shown again. */
+export const mfaEnable = (code: string) => post<{ recovery_codes: string[]; user: SessionUser }>("/api/auth/mfa/enable", { code }, "Could not turn on two-factor sign-in.");
+export const mfaDisable = (password: string, code: string) => post<{ user: SessionUser }>("/api/auth/mfa/disable", { password, code }, "Could not turn off two-factor sign-in.");
+export const mfaNewRecoveryCodes = (password: string, code: string) => post<{ recovery_codes: string[] }>("/api/auth/mfa/recovery", { password, code }, "Could not make new recovery codes.");
+
+/** The secret in groups of four, the way it is easiest to read and type into an app ("ABCD EFGH ..."). */
+export function groupSecret(secret: string): string {
+  return secret.replace(/\s+/g, "").replace(/(.{4})/g, "$1 ").trim();
+}
+
+/** What kind of code this looks like, so the form can say what is wrong before asking the server: a 6-digit app code, a
+ * recovery code (10 letters and digits, with or without the dash), or neither. */
+export function codeKind(text: string): "app" | "recovery" | null {
+  const compact = text.replace(/[\s-]/g, "");
+  if (/^\d{6}$/.test(compact)) return "app";
+  if (/^[A-Za-z0-9]{10}$/.test(compact)) return "recovery";
+  return null;
+}
+
+/** The recovery codes as a text file's contents, for saving or printing. */
+export function recoveryCodesText(codes: string[], account: string): string {
+  return `Recovery codes for ${account}\nEach works once. Keep them somewhere safe, apart from your phone.\n\n${codes.join("\n")}\n`;
 }
 
 export async function logout(): Promise<void> {
