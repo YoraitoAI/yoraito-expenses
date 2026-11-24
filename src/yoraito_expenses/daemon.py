@@ -673,13 +673,22 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
                                      open_paths=("/api/health", "/", "/api/auth/mode", "/api/auth/login", "/api/auth/mfa"), open_prefixes=("/assets/",))
         guarded.hosts |= set(extra)
         guarded.origins |= {f"{scheme}://{h}" for h in extra for scheme in ("http", "https")}
+        published = public_port(port)
+        if published != port:
+            guarded.hosts |= loopback_hosts(published)
+            guarded.origins |= loopback_origins(published)
         return guarded  # type: ignore[return-value]
 
     webauth.add_session_routes(app, install_key)
     webauth.add_ui(app)
     # The interface's own files are public code with no data; every /api/ call still needs the key or the cookie.
-    return LocalGuard(app, port=port, install_key=install_key,  # type: ignore[return-value]
+    guarded = LocalGuard(app, port=port, install_key=install_key,  # type: ignore[return-value]
                       open_paths=("/api/health", "/", "/login"), open_prefixes=("/assets/",))
+    published = public_port(port)
+    if published != port:
+        guarded.hosts |= loopback_hosts(published)
+        guarded.origins |= loopback_origins(published)
+    return guarded  # type: ignore[return-value]
 
 
 def run(host: str = "127.0.0.1", port: int = 8787) -> None:
