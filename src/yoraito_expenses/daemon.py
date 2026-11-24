@@ -195,13 +195,18 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         users = default_user_store(svc, install_key)
     if users is not None:
         app.add_middleware(auth_web.IdentityMiddleware, store=users)
+        svc.chain_of = users.chain_of  # the manager step follows who reports to whom
 
     def roles_of(viewer: Actor) -> set[str]:
         """The roles a reader holds today: their account's, plus any a delegator has handed them."""
         return set(viewer.roles) | svc.delegated_roles(viewer.user_id)
 
+    def team_of(viewer: Actor) -> visibility.Team | None:
+        """The reader's team, when accounts exist to say who reports to whom (per-user sign-in)."""
+        return visibility.Team(users.chain_of, svc.acting_for(viewer.user_id)) if users is not None else None
+
     def scope(viewer: Actor | None, rows: list[dict]) -> list[dict]:
-        return rows if viewer is None else visibility.visible(viewer.user_id, roles_of(viewer), rows)
+        return rows if viewer is None else visibility.visible(viewer.user_id, roles_of(viewer), rows, team_of(viewer))
 
     def money_roles(viewer: Actor | None, allowed) -> bool:
         return viewer is None or bool(allowed(roles_of(viewer)))
@@ -210,7 +215,7 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         if viewer is None:
             return True
         uploaders = [e["actor"] for e in svc.log.read(sha) if e["type"] == "receipt.uploaded"]
-        return visibility.can_see_receipt(viewer.user_id, roles_of(viewer), sha, uploaders, svc.all().values())
+        return visibility.can_see_receipt(viewer.user_id, roles_of(viewer), sha, uploaders, svc.all().values(), team_of(viewer))
 
     @app.get("/api/auth/mode")
     def auth_mode():
@@ -739,19 +744,32 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         data = await file.read(receipts.MAX_BYTES + 1)  # never buffer more than the cap
         stored = receipts.store(data)
         status = scans.submit(stored)
+        if auth_web.current_identity.get() is not None and actor.user_id not in {
+                e["actor"] for e in svc.log.read(stored.sha256) if e["type"] == "receipt.uploaded"}:
+            svc.log.append("receipt.uploaded", stored.sha256, actor.user_id, {})  # so they can read it before it is on an expense
+        return describe_receipt(actor, stored, status)
+
+    def describe_receipt(actor: Actor, stored, status: str) -> dict:
+        """What a person is told about a stored receipt: its type, reading status and any other expense it is already on."""
         everything = list(svc.all().values())
         found = [m.to_dict() for m in find_duplicates({"receipt_sha256": stored.sha256}, everything)]
         reply = {"sha256": stored.sha256, "media_type": stored.media_type, "already_stored": stored.already_stored,
                  "scan_status": status, "duplicates": found}
         if auth_web.current_identity.get() is not None:
-            # Signed in: remember who uploaded it (so they can read it before it is on an expense), and tell them of a
-            # duplicate on an expense they cannot read without saying whose it is. A double claim must still be caught.
-            if actor.user_id not in {e["actor"] for e in svc.log.read(stored.sha256) if e["type"] == "receipt.uploaded"}:
-                svc.log.append("receipt.uploaded", stored.sha256, actor.user_id, {})
+            # Signed in: tell them of a duplicate on an expense they cannot read without saying whose it is.
+            # A double claim must still be caught.
             seen = {e["id"] for e in scope(actor, everything)}
             reply["duplicates"] = [m for m in found if m["expense_id"] in seen]
             reply["hidden_duplicates"] = len(found) - len(reply["duplicates"])
         return reply
+
+    @app.get("/api/receipts/{sha256}")
+    def receipt_info(sha256: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """An already-stored receipt (one that came by email, say) described as an upload is, so it can start an expense."""
+        found = receipts.find(sha256)
+        if found is None or not receipt_readable(_viewer(x_yoraito_user, x_yoraito_roles), sha256):
+            raise NotFound(f"no receipt {sha256[:12]}")
+        return describe_receipt(_actor(x_yoraito_user, x_yoraito_roles), found, scans.status(sha256)["status"])
 
     @app.get("/api/mailbox")
     def mailbox_ledger(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
@@ -820,6 +838,11 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         actor = _actor(x_yoraito_user, x_yoraito_roles)
         if action in ("submit", "recall", "resubmit", "void"):
             return jsonable(getattr(svc, action)(actor, expense_id))
+        if action == "receipt":  # attach a stored receipt to a draft: its owner only, and only one they may read
+            sha = str(body.get("sha256", ""))
+            if receipts.find(sha) is None or not receipt_readable(_viewer(x_yoraito_user, x_yoraito_roles), sha):
+                raise NotFound(f"no receipt {sha[:12]}")
+            return jsonable(svc.update(actor, expense_id, receipt_sha256=sha))
         if action == "approve":
             return jsonable(svc.approve(actor, expense_id, body.get("comment", "")))
         if action == "reject":
@@ -909,8 +932,19 @@ def run(host: str = "127.0.0.1", port: int = 8787) -> None:
     import uvicorn
 
     svc = default_service()
-    # Only when a webhook is configured; otherwise nothing is sent and no thread runs. A bad setting stops startup here.
-    notifier = notify.from_env(dict(os.environ), data_root() / "notify-state.json")
-    if notifier is not None:
+    scans = ScanService()
+    # Receipts by email: only when a mailbox is configured. A forwarded receipt is that person's upload, scanned, never an expense.
+    mailbox = None
+    box = mailbox_mod.from_env(dict(os.environ), data_root() / "mailbox-oauth.json")
+    if box is not None:
+        def record(user: str, stored) -> None:
+            if user not in {e["actor"] for e in svc.log.read(stored.sha256) if e["type"] == "receipt.uploaded"}:
+                svc.log.append("receipt.uploaded", stored.sha256, user, {})
+            scans.submit(stored)
+        mailbox = mailbox_mod.Mailbox(box, data_root() / "mailbox-state.json", record)
+        mailbox.start()
+    # Only the channels that are configured (a webhook, email over SMTP); otherwise nothing is sent and no thread runs.
+    # A bad setting stops startup here.
+    for notifier in notify.all_from_env(dict(os.environ), data_root()):
         notifier.start(lambda: (svc.log.read(), svc.all()))
-    uvicorn.run(create_app(svc, port=port), host=host, port=port)
+    uvicorn.run(create_app(svc, port=port, scans=scans, mailbox=mailbox), host=host, port=port)

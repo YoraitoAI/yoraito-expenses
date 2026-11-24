@@ -12,7 +12,7 @@ from yoraito_expenses.users import UserStore
 PW = "correct horse battery staple"
 PW2 = "a different long passphrase!"
 LOOPBACK = "http://127.0.0.1:8787"
-PUBLIC_FIELDS = {"user_id", "display_name", "roles", "disabled", "must_change_password", "mfa_enabled", "mfa_required", "recovery_codes_remaining"}
+PUBLIC_FIELDS = {"user_id", "display_name", "roles", "disabled", "must_change_password", "mfa_enabled", "mfa_required", "recovery_codes_remaining", "manager"}
 
 
 @pytest.fixture(autouse=True)
@@ -111,7 +111,7 @@ def test_login_sets_a_locked_down_cookie_and_returns_the_account_without_secrets
     assert "secure" not in cookie  # plain http on this computer; see the behind-HTTPS test
     body = r.json()["user"]
     assert body == {"user_id": "alice", "display_name": "alice", "roles": ["employee"], "disabled": False, "must_change_password": False,
-                    "mfa_enabled": False, "mfa_required": False, "recovery_codes_remaining": 0}
+                    "mfa_enabled": False, "mfa_required": False, "recovery_codes_remaining": 0, "manager": None}
     assert set(body) == PUBLIC_FIELDS  # exactly the public fields: no hash, salt or password of any kind
 
 

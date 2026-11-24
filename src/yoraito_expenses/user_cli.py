@@ -74,6 +74,9 @@ def run(args, *, store: UserStore | None = None, prompt: Callable[[str], str] = 
         elif command == "passwd":
             user = store.reset_password(args.name, _read_password(args, prompt, stdin), must_change=args.must_change, by="operator")
             out(f"Password set for {user.user_id}; their sessions were ended.")
+        elif command == "manager":
+            user = store.set_manager(args.name, args.manager, by="operator")
+            out(f"{user.user_id} now reports to {user.manager}." if user.manager else f"{user.user_id} no longer has a manager.")
         elif command == "roles":
             user = store.set_roles(args.name, args.roles, by="operator")
             out(f"{user.user_id} now has: {', '.join(user.roles)}.")
@@ -87,7 +90,7 @@ def run(args, *, store: UserStore | None = None, prompt: Callable[[str], str] = 
             store.unlock(args.name, by="operator")
             out(f"{args.name}: failed-attempt count cleared.")
         else:
-            out("error: choose a subcommand: add, list, passwd, roles, disable, enable, unlock, mfa-reset")
+            out("error: choose a subcommand: add, list, passwd, roles, manager, disable, enable, unlock, mfa-reset")
             return 1
     except AuthError as error:
         out(f"error: {error}")

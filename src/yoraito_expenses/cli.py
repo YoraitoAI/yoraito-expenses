@@ -55,6 +55,9 @@ def main(argv: list[str] | None = None) -> int:
     roles = users_sub.add_parser("roles", help="Replace an account's roles")
     roles.add_argument("name")
     roles.add_argument("roles", nargs="*", help="manager, finance, cfo, admin (employee is implied)")
+    mgr = users_sub.add_parser("manager", help="Say who an account reports to (a manager sees and approves their team's expenses)")
+    mgr.add_argument("name")
+    mgr.add_argument("manager", nargs="?", default=None, help="the manager's account name; leave out to clear it")
     for name, text in (("disable", "Disable an account and end its sessions"), ("enable", "Enable an account again"),
                        ("unlock", "Clear an account's failed-attempt lock"),
                        ("mfa-reset", "Clear an account's two-factor sign-in (lost phone and recovery codes) and end its sessions")):

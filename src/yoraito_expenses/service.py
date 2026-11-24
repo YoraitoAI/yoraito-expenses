@@ -110,8 +110,12 @@ def replay(events: list[dict]) -> dict[str, dict]:
 
 class ExpenseService:
     def __init__(self, log: EventLog, policy: Policy | None = None, base_currency: str = "USD",
-                 budget_lookup: Callable[[dict], BudgetStatus | None] | None = None) -> None:
+                 budget_lookup: Callable[[dict], BudgetStatus | None] | None = None,
+                 chain_of: Callable[[str], list[str]] | None = None) -> None:
         self.log = log
+        # who is above a person, nearest first (the account store provides it); with none, nobody has a team and the manager
+        # step is open to any manager, exactly as before teams existed
+        self.chain_of = chain_of or (lambda user_id: [])
         self.policy = policy or Policy()
         self.base_currency = base_currency.upper()
         self.budget_lookup = budget_lookup or self._budget_lookup
@@ -433,6 +437,31 @@ class ExpenseService:
     def _today(now: datetime | None) -> date:
         return (now or datetime.now(timezone.utc)).date()
 
+    def acting_for(self, user_id: str, now: datetime | None = None) -> set[str]:
+        """Whose manager authority this person holds: their own, and that of anyone who has delegated the manager role to them."""
+        today = self._today(now)
+        return {user_id} | {d["delegator"] for d in self.delegations().values()
+                            if d["delegate"] == user_id and d["role"] == "manager" and dele.status(d, today) == "active"}
+
+    def _team_veto(self, exp: dict, role: str, authority: str) -> str | None:
+        """Why ``authority`` (a manager, or the manager a delegate stands in for) may not take this step, or None if they may."""
+        if role != pol.MANAGER:
+            return None
+        chain = self.chain_of(exp["owner"])
+        if not chain or authority in chain:
+            return None
+        return f"{exp['owner']} reports to {chain[0]}: only their managers (or an admin) can take the manager step"
+
+    def _check_team(self, actor: Actor, exp: dict, role: str) -> None:
+        """The manager step of an expense belongs to the owner's managers, when the owner has any. A manager outside the chain
+        cannot take it; an admin always can. Other steps (finance, CFO) are not about teams. (A delegate is vetted in the
+        delegation lookup instead, against the manager they stand in for.)"""
+        if pol.ADMIN in actor.roles:
+            return
+        why = self._team_veto(exp, role, actor.user_id)
+        if why:
+            raise pol.PolicyError(why)
+
     @staticmethod
     def _approver_ids(exp: dict) -> list[str]:
         """Everyone who has approved the expense, counting the person whose authority a delegate used as well as the
@@ -449,18 +478,20 @@ class ExpenseService:
         previous = self._approver_ids(exp)
         try:
             pol.check_can_approve(actor.user_id, exp["owner"], previous, set(actor.roles), role, self.policy)
+            self._check_team(actor, exp, role)
             return None
         except pol.PolicyError as refused:
             if role in actor.roles or pol.ADMIN in actor.roles:
                 raise  # they have the role: the refusal is about this expense (their own, or a second level)
             found, why = dele.usable(self.delegations(), actor.user_id, role, self._today(now), owner=exp["owner"],
-                                     people_who_decided=previous, segregation=self.policy.segregation_of_duties)
+                                     people_who_decided=previous, segregation=self.policy.segregation_of_duties,
+                                     accept=lambda d: self._team_veto(exp, role, d["delegator"]))
             if found is None:
                 if why:
                     raise pol.PolicyError(why) from None
                 raise
         pol.check_can_approve(actor.user_id, exp["owner"], previous, set(actor.roles) | {role}, role, self.policy)
-        return found
+        return found  # already vetted against the owner's chain by the lookup above (accept=)
 
     # categories and vendor rules (kept as events, like budgets)
     def categories(self) -> dict[str, dict]:

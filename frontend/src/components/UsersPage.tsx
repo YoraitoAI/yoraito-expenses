@@ -3,7 +3,8 @@ import { api } from "../api";
 import { type SessionUser, passwordProblem } from "../auth";
 import type { Identity, Role } from "../identity";
 import { ROLES } from "../identity";
-import { btn, btnPrimary, card, input, label, notice } from "../ui/styles";
+import { managerChoices, reportsToText } from "../teams";
+import { btn, btnPrimary, card, input, inputAuto, label, notice } from "../ui/styles";
 
 const ASSIGNABLE = ROLES.filter((r) => r !== "employee"); // employee is implied by every account
 
@@ -20,9 +21,10 @@ function RoleBoxes({ value, onChange, disabled }: { value: Role[]; onChange: (ro
   );
 }
 
-function Row({ u, me, identity, onChanged, onError }: { u: SessionUser; me: string; identity: Identity; onChanged: () => void; onError: (m: string) => void }) {
+function Row({ u, me, identity, choices, onChanged, onError }: { u: SessionUser; me: string; identity: Identity; choices: SessionUser[]; onChanged: () => void; onError: (m: string) => void }) {
   const [roles, setRoles] = useState<Role[]>(u.roles.filter((r) => r !== "employee"));
   const [resetting, setResetting] = useState(false);
+  const [manager, setManager] = useState(u.manager ?? "");
   const [fresh, setFresh] = useState("");
   const [busy, setBusy] = useState(false);
   const dirty = [...roles].sort().join() !== u.roles.filter((r) => r !== "employee").sort().join();
@@ -58,6 +60,20 @@ function Row({ u, me, identity, onChanged, onError }: { u: SessionUser; me: stri
         )}
       </div>
       <RoleBoxes value={roles} onChange={setRoles} disabled={busy} />
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex flex-wrap items-center gap-2">
+          <span className="text-muted">{reportsToText(u.manager)}</span>
+          <select className={inputAuto} aria-label={`Manager for ${u.user_id}`} value={manager} disabled={busy} onChange={(e) => setManager(e.target.value)}>
+            <option value="">No manager</option>
+            {managerChoices(choices, u.user_id).map((c) => (
+              <option key={c.user_id} value={c.user_id}>{c.display_name || c.user_id}</option>
+            ))}
+          </select>
+        </label>
+        <button className={btn} disabled={busy || manager === (u.manager ?? "")} onClick={() => run(`${base}/manager`, { manager: manager || null })}>
+          Save manager
+        </button>
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <button className={btn} disabled={busy || !dirty} onClick={() => run(`${base}/roles`, { roles })}>
           Save roles
@@ -192,7 +208,7 @@ export function UsersPage({ identity, me }: { identity: Identity; me: string }) 
       {users && (
         <ul className="grid gap-3" aria-label="Accounts">
           {users.map((u) => (
-            <Row key={`${u.user_id}:${u.roles.join()}:${u.disabled}:${u.must_change_password}`} u={u} me={me} identity={identity} onChanged={load} onError={setError} />
+            <Row key={`${u.user_id}:${u.roles.join()}:${u.disabled}:${u.must_change_password}:${u.manager ?? ""}`} u={u} me={me} identity={identity} choices={users} onChanged={load} onError={setError} />
           ))}
         </ul>
       )}

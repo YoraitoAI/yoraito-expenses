@@ -14,6 +14,7 @@ Delegations are events (``delegation.set``, ``delegation.revoked``) like budgets
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date
 
 DELEGABLE_ROLES = ("manager", "finance", "cfo")
@@ -45,11 +46,14 @@ def status(d: dict, on: date) -> str:
 
 
 def usable(delegations: dict[str, dict], delegate: str, role: str, on: date, *, owner: str,
-           people_who_decided: list[str], segregation: bool) -> tuple[dict | None, str | None]:
+           people_who_decided: list[str], segregation: bool,
+           accept: Callable[[dict], str | None] | None = None) -> tuple[dict | None, str | None]:
     """The delegation that lets ``delegate`` decide a step needing ``role`` on an expense, or why none can.
 
     ``people_who_decided`` is everyone who already approved it, including those whose authority was used by a proxy.
-    Returns ``(delegation, None)``, or ``(None, reason)`` where the reason is None if there was no delegation at all.
+    ``accept`` may veto a delegation for a reason of its own (a team rule: the delegator is not above the owner); a delegate
+    holding several delegations gets whichever one it does not veto. Returns ``(delegation, None)``, or ``(None, reason)``
+    where the reason is None if there was no delegation at all.
     """
     reason = None
     for d in delegations.values():
@@ -59,6 +63,8 @@ def usable(delegations: dict[str, dict], delegate: str, role: str, on: date, *, 
             reason = f"{d['delegator']} delegated to you, but it is their own expense, so you cannot decide it for them"
         elif segregation and d["delegator"] in people_who_decided:
             reason = f"{d['delegator']} delegated to you, but they already approved this expense at another level"
+        elif accept is not None and (why := accept(d)):
+            reason = why
         else:
             return d, None
     return None, reason

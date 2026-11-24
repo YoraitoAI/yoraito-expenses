@@ -14,6 +14,8 @@ export interface SessionUser {
   /** Their roles require two-factor sign-in, so until it is set up they can do nothing else. */
   mfa_required: boolean;
   recovery_codes_remaining: number;
+  /** Who this person reports to; a manager sees and approves their team's expenses. */
+  manager?: string | null;
 }
 
 /** A sign-in or account call the daemon refused, with a stable code and (for a lock-out) how long to wait. */
@@ -32,7 +34,7 @@ export type AuthMode = "headers" | "users";
 /** Fired when any call comes back unauthenticated, so the app can drop back to the sign-in page. */
 export const SIGNED_OUT_EVENT = "yoraito:signed-out";
 
-async function call(path: string, init: RequestInit = {}): Promise<Response> {
+export async function call(path: string, init: RequestInit = {}): Promise<Response> {
   return fetch(path, {
     ...init,
     credentials: "same-origin",
@@ -40,7 +42,7 @@ async function call(path: string, init: RequestInit = {}): Promise<Response> {
   });
 }
 
-async function failure(response: Response, fallback: string): Promise<AuthFailure> {
+export async function failure(response: Response, fallback: string): Promise<AuthFailure> {
   let body: { error?: unknown; code?: unknown } | null = null;
   try {
     body = await response.json();
