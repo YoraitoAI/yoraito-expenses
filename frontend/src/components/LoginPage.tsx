@@ -1,5 +1,6 @@
 import { type FormEvent, useState } from "react";
-import { AuthFailure, type SessionUser, codeKind, completeCode, login, waitText } from "../auth";
+import { useEffect } from "react";
+import { AuthFailure, type SessionUser, codeKind, completeCode, login, resetAvailable, waitText } from "../auth";
 import { btn, btnPrimary, card, input, label, notice } from "../ui/styles";
 
 /**
@@ -14,6 +15,10 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: SessionUser) => v
   const [recovery, setRecovery] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [canReset, setCanReset] = useState(false);
+  useEffect(() => {
+    void resetAvailable().then(setCanReset);
+  }, []);
 
   const explain = (err: unknown) => (err instanceof AuthFailure ? `${err.message} ${waitText(err.retryAfter)}`.trim() : "Could not reach the server. Is it running?");
   const startOver = () => {
@@ -118,7 +123,14 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: SessionUser) => v
           </div>
         </form>
       )}
-      <p className="mt-4 text-xs text-muted">Forgot your password, or lost your phone and recovery codes? Ask an administrator.</p>
+      <p className="mt-4 text-xs text-muted">
+        {canReset && (
+          <>
+            <a className="text-action underline" href="#/reset">Forgot your password?</a>{" "}
+          </>
+        )}
+        {canReset ? "Lost your phone and recovery codes?" : "Forgot your password, or lost your phone and recovery codes?"} Ask an administrator.
+      </p>
     </main>
   );
 }

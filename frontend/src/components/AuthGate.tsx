@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import App from "../App";
-import { type SessionUser, getMe, getMode, logout, SIGNED_OUT_EVENT } from "../auth";
+import { type SessionUser, getMe, getMode, logout, resetFromHash, SIGNED_OUT_EVENT } from "../auth";
 import { btn, notice } from "../ui/styles";
 import { ChangePasswordForm } from "./ChangePasswordForm";
 import { TwoFactorPanel } from "./TwoFactorPanel";
 import { LoginPage } from "./LoginPage";
+import { ResetPage } from "./ResetPage";
 
 type State =
   | { kind: "loading" }
@@ -20,6 +21,23 @@ type State =
  */
 export function AuthGate() {
   const [state, setState] = useState<State>({ kind: "loading" });
+  // A password-reset link opens here. Its secret is read once into memory and taken out of the address bar at once.
+  const [resetToken, setResetToken] = useState<string | null>(() => {
+    const found = resetFromHash(window.location.hash);
+    if (found) window.history.replaceState(null, "", window.location.pathname + "#/reset");
+    return found;
+  });
+  const [resetting, setResetting] = useState<boolean>(() => resetFromHash(window.location.hash) !== null);
+  useEffect(() => {
+    const onHash = () => {
+      const found = resetFromHash(window.location.hash);
+      setResetting(found !== null);
+      if (found) window.history.replaceState(null, "", window.location.pathname + "#/reset");
+      setResetToken(found || null);
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
 
   const check = useCallback(async () => {
     try {
@@ -63,6 +81,9 @@ export function AuthGate() {
         </main>
       );
     case "out":
+      if (resetting) {
+        return <ResetPage token={resetToken || null} onDone={() => { setResetToken(null); setResetting(false); window.location.hash = "#/"; }} />;
+      }
       return (
         <LoginPage
           onSignedIn={(user) => {

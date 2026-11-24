@@ -156,7 +156,9 @@ def _refuse(error: AuthError) -> JSONResponse:
     return JSONResponse({"error": str(error), "code": error.code}, status_code=status, headers=headers)
 
 
-def add_auth_routes(app: FastAPI, store: UserStore, *, secure_cookie: bool) -> None:
+def add_auth_routes(app: FastAPI, store: UserStore, *, secure_cookie: bool,
+                    send_reset: Callable[[str, str], None] | None = None,
+                    address_of: Callable[[str], str | None] = lambda u: None) -> None:
     from .users import SESSION_ABSOLUTE
 
     def set_cookie(response: JSONResponse, token: str) -> None:
@@ -186,6 +188,32 @@ def add_auth_routes(app: FastAPI, store: UserStore, *, secure_cookie: bool) -> N
         response = JSONResponse({"user": user.public()})
         set_cookie(response, store.open_session(user.user_id))  # always a new token, so an old one cannot be fixated
         return response
+
+    @app.post("/api/auth/reset/request")
+    def reset_request(body: dict = Body(...)):
+        """Ask for a password-reset link by email. The answer is the same whoever is asked about, and whatever happens."""
+        if send_reset is None:
+            return JSONResponse({"error": "Password reset by email is not set up here. Ask an administrator.", "code": "reset_unavailable"},
+                                status_code=404)
+        name = str(body.get("user", "")).strip().lower()[:64]
+        if store.resets.allow_request() and address_of(name):  # no address on file: nothing to send, and nothing is said
+            secret = store.request_reset(name)
+            if secret is not None:
+                threading.Thread(target=send_reset, args=(name, secret), daemon=True).start()  # in the background: timing says nothing
+        return {"ok": True, "message": "If that account can be reset by email, a link is on its way. It works for 30 minutes, once."}
+
+    @app.post("/api/auth/reset/complete")
+    def reset_complete(body: dict = Body(...)):
+        """Choose a new password with the link from the email. It does not sign anyone in, and two-factor still applies."""
+        if not HASH_SLOTS.acquire(timeout=HASH_WAIT):
+            return JSONResponse({"error": "The server is busy; try again in a moment.", "code": "busy"}, status_code=503)
+        try:
+            store.complete_reset(str(body.get("token", "")), str(body.get("password", "")))
+        except AuthError as error:
+            return _refuse(error)
+        finally:
+            HASH_SLOTS.release()
+        return {"ok": True}
 
     @app.post("/api/auth/mfa")
     def second_step(body: dict = Body(...)):

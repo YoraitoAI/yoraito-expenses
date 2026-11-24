@@ -27,6 +27,8 @@ services:
       YORAITO_NOTIFY_SMTP_FROM: ${YORAITO_NOTIFY_SMTP_FROM:-}
       YORAITO_NOTIFY_EMAILS: ${YORAITO_NOTIFY_EMAILS:-}
       YORAITO_NOTIFY_EMAIL_APPROVERS: ${YORAITO_NOTIFY_EMAIL_APPROVERS:-}
+      # Password reset by email needs the SMTP settings above and the address people open the app at (https unless local).
+      YORAITO_EXPENSES_PUBLIC_URL: ${YORAITO_EXPENSES_PUBLIC_URL:-}
       # Receipts by email (off unless HOST is set): see README, "Receipts by email".
       YORAITO_EXPENSES_IMAP_HOST: ${YORAITO_EXPENSES_IMAP_HOST:-}
       YORAITO_EXPENSES_IMAP_USER: ${YORAITO_EXPENSES_IMAP_USER:-}

@@ -64,6 +64,35 @@ export async function getMode(): Promise<AuthMode> {
   }
 }
 
+/** Whether this install can email password-reset links (an administrator set up email and the app's public address). */
+export async function resetAvailable(): Promise<boolean> {
+  try {
+    const body = (await (await call("/api/auth/mode")).json()) as { reset?: unknown };
+    return body.reset === true;
+  } catch {
+    return false;
+  }
+}
+
+/** The reset secret in an address like `#/reset?token=yxr_...`, "" for `#/reset` alone, or null if it is some other address. */
+export function resetFromHash(hash: string): string | null {
+  const m = /^#\/reset(?:\?token=([A-Za-z0-9_-]{1,200}))?$/.exec(hash);
+  return m ? (m[1] ?? "") : null;
+}
+
+/** Ask for a reset link. The answer is the same whether or not the account exists, and is shown as it came. */
+export async function requestReset(user: string): Promise<string> {
+  const response = await call("/api/auth/reset/request", { method: "POST", body: JSON.stringify({ user: user.trim() }) });
+  if (!response.ok) throw await failure(response, "Could not ask for a reset link.");
+  return ((await response.json()) as { message: string }).message;
+}
+
+/** Choose a new password with the secret from the emailed link. Does not sign anyone in. */
+export async function completeReset(token: string, password: string): Promise<void> {
+  const response = await call("/api/auth/reset/complete", { method: "POST", body: JSON.stringify({ token, password }) });
+  if (!response.ok) throw await failure(response, "Could not set the new password.");
+}
+
 /** The signed-in account, or null if nobody is (or the session ended). */
 export async function getMe(): Promise<SessionUser | null> {
   const response = await call("/api/me");
