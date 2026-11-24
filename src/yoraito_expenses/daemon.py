@@ -15,7 +15,7 @@ from collections.abc import Callable
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
-from fastapi import Body, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import Body, FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.background import BackgroundTask
 from yoraito_core import installkey
@@ -562,6 +562,26 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
             vendor = state["result"].get("suggestion", {}).get("vendor", {}).get("value")
             state = {**state, "category_suggestion": svc.suggest_category(vendor)}
         return state
+
+    @app.post("/api/receipts/{sha256}/assist")
+    def assist_receipt(sha256: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Ask the configured AI model to read this receipt's OCR text. A suggestion only; see ai_assist.py."""
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
+        if assistant is None:
+            raise HTTPException(501, "AI help is not turned on. Set YORAITO_EXPENSES_AI to local or cloud (see the README).")
+        if receipts.find(sha256) is None:
+            raise HTTPException(404, "no such receipt")
+        scan = scans.result(sha256)
+        if scan is None:
+            raise HTTPException(409, "the receipt has not finished being read yet")
+        try:
+            result = assistant.read_receipt(ai_assist.receipt_text(scan), list(svc.categories().values()))
+        except AiPolicyError as exc:
+            raise HTTPException(409, str(exc)) from None
+        except LLMError as exc:
+            raise HTTPException(502, f"the AI model could not be reached or answered badly: {exc}") from None
+        desc = assistant.describe()
+        return {**ai_assist.as_suggestions(result, desc, scan), "dropped": result["dropped"], "ai": desc}
 
     @app.get("/api/receipts/{sha256}/file")
     def receipt_file(sha256: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
