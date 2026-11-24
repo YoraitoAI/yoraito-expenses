@@ -82,3 +82,11 @@ describe("parseRoute", () => {
     expect(parseRoute("#/expenses/%E0%A4%A")).toEqual({ page: "list" });
   });
 });
+
+describe("cards route", () => {
+  it("opens the card statements page", () => {
+    expect(parseRoute("#/cards")).toEqual({ page: "cards" });
+    expect(parseRoute("#/cards/")).toEqual({ page: "cards" });
+    expect(parseRoute("#/card")).toEqual({ page: "list" });
+  });
+});

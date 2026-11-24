@@ -1,9 +1,10 @@
 /** `#/expenses/<id>` is a detail page, anything else is the list. Hash routing needs no server-side fallback. */
-export type Route = { page: "list" } | { page: "new" } | { page: "queue" } | { page: "budgets" } | { page: "reports" } | { page: "categories" } | { page: "proposals" } | { page: "reimbursements" } | { page: "mileage" } | { page: "delegation" } | { page: "activity" } | { page: "account" } | { page: "users" } | { page: "expense"; id: string };
+export type Route = { page: "list" } | { page: "new" } | { page: "cards" } | { page: "queue" } | { page: "budgets" } | { page: "reports" } | { page: "categories" } | { page: "proposals" } | { page: "reimbursements" } | { page: "mileage" } | { page: "delegation" } | { page: "activity" } | { page: "account" } | { page: "users" } | { page: "expense"; id: string };
 
 export function parseRoute(hash: string): Route {
   if (/^#\/new\/?$/.test(hash)) return { page: "new" };
   if (/^#\/queue\/?$/.test(hash)) return { page: "queue" };
+  if (/^#\/cards\/?$/.test(hash)) return { page: "cards" };
   if (/^#\/budgets\/?$/.test(hash)) return { page: "budgets" };
   if (/^#\/reports\/?$/.test(hash)) return { page: "reports" };
   if (/^#\/categories\/?$/.test(hash)) return { page: "categories" };
