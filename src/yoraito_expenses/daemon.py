@@ -15,7 +15,7 @@ from collections.abc import Callable
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
-from fastapi import Body, FastAPI, File, Header, HTTPException, Query, UploadFile
+from fastapi import Body, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.background import BackgroundTask
 from yoraito_core import installkey
@@ -27,7 +27,7 @@ from yoraito_core.mcp.values import jsonable
 from yoraito_core.secretstore import KeyringSecretStore
 from yoraito_core.storage import SnapshotStore
 
-from . import (__version__, activity, ai_assist, auth_web, evidence, export, mailbox as mailbox_mod, notify, receipts,
+from . import (__version__, activity, ai_assist, auth_web, cards, evidence, export, mailbox as mailbox_mod, notify, receipts,
                report_pdf, reports, snapshots, visibility, webauth)
 from .capture import ScanService, review
 from .duplicates import find_duplicates
@@ -430,6 +430,76 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
                           x_yoraito_roles: str | None = Header(None)):
         return jsonable(svc.revoke_delegation(_actor(x_yoraito_user, x_yoraito_roles), delegation_id))
 
+    def card_view(viewer: Actor | None, only: str | None = None) -> dict:
+        """Card lines as this viewer may see them: their own, or all of them for finance. Suggestions only name expenses the
+        viewer can read."""
+        lines = svc.card_lines()
+        seeing_all = viewer is None or visibility.sees_payments(roles_of(viewer))
+        rows = [ln for ln in lines.values() if seeing_all or ln["cardholder"] == viewer.user_id]
+        everything = svc.all()
+        readable = scope(viewer, list(everything.values()))
+        taken = {ln["expense_id"] for ln in lines.values() if ln["expense_id"]}
+        out = []
+        for ln in sorted(rows, key=lambda r: (r["date"], r["line_id"]), reverse=True):
+            mine = [e for e in readable if e["owner"] == ln["cardholder"]]
+            out.append(cards.present(ln, everything, mine, taken))
+        counts = {k: sum(1 for r in out if r["state"] == k) for k in ("matched", "suggested", "unmatched", "dismissed", "credit")}
+        counts["missing_receipt"] = sum(1 for r in out if r["missing_receipt"])
+        return {"lines": jsonable(out), "counts": counts}
+
+    @app.get("/api/cards/lines")
+    def card_lines(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Card charges and what is left to do about each. Cardholders see their own; finance sees everyone's."""
+        return card_view(_viewer(x_yoraito_user, x_yoraito_roles))
+
+    @app.post("/api/cards/import")
+    async def import_card_statement(file: UploadFile = File(...), cardholder: str = Form(""), card_label: str = Form(""),
+                                    date_order: str = Form(""), charges: str = Form(""),
+                                    x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Finance imports a CSV or OFX statement for one cardholder. Charges already imported are skipped."""
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
+        data = await file.read(cards.MAX_BYTES + 1)
+        return svc.import_statement(actor, cardholder, data, card_label=card_label, filename=file.filename or "",
+                                    dayfirst={"day": True, "month": False}.get(date_order),
+                                    charges_negative={"negative": True, "positive": False}.get(charges))
+
+    def _line_visible(line_id: str, user: str | None, roles: str | None) -> None:
+        viewer = _viewer(user, roles)
+        found = svc.card_lines().get(line_id)
+        if found is None or (viewer is not None and not visibility.sees_payments(roles_of(viewer))
+                             and found["cardholder"] != viewer.user_id):
+            raise NotFound(f"no card line {line_id}")  # someone else's charge looks the same as one that does not exist
+
+    @app.post("/api/cards/lines/{line_id}/match")
+    def match_card_line(line_id: str, body: dict = Body(...), x_yoraito_user: str | None = Header(None),
+                        x_yoraito_roles: str | None = Header(None)):
+        _line_visible(line_id, x_yoraito_user, x_yoraito_roles)
+        viewer = _viewer(x_yoraito_user, x_yoraito_roles)
+        expense_id = str(body.get("expense_id", ""))
+        if viewer is not None and expense_id not in {e["id"] for e in scope(viewer, list(svc.all().values()))}:
+            raise NotFound(f"no expense {expense_id}")
+        svc.match_card_line(_actor(x_yoraito_user, x_yoraito_roles), line_id, expense_id)
+        return card_view(viewer)
+
+    @app.post("/api/cards/lines/{line_id}/unmatch")
+    def unmatch_card_line(line_id: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        _line_visible(line_id, x_yoraito_user, x_yoraito_roles)
+        svc.unmatch_card_line(_actor(x_yoraito_user, x_yoraito_roles), line_id)
+        return card_view(_viewer(x_yoraito_user, x_yoraito_roles))
+
+    @app.post("/api/cards/lines/{line_id}/dismiss")
+    def dismiss_card_line(line_id: str, body: dict = Body(...), x_yoraito_user: str | None = Header(None),
+                          x_yoraito_roles: str | None = Header(None)):
+        _line_visible(line_id, x_yoraito_user, x_yoraito_roles)
+        svc.dismiss_card_line(_actor(x_yoraito_user, x_yoraito_roles), line_id, str(body.get("note", "")))
+        return card_view(_viewer(x_yoraito_user, x_yoraito_roles))
+
+    @app.post("/api/cards/lines/{line_id}/restore")
+    def restore_card_line(line_id: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        _line_visible(line_id, x_yoraito_user, x_yoraito_roles)
+        svc.restore_card_line(_actor(x_yoraito_user, x_yoraito_roles), line_id)
+        return card_view(_viewer(x_yoraito_user, x_yoraito_roles))
+
     @app.get("/api/activity")
     def my_activity(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
         """What happened that concerns the caller, newest first. Derived from the event log; nothing is stored."""
@@ -636,6 +706,11 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         actor = _actor(x_yoraito_user, x_yoraito_roles)
         if action in ("submit", "recall", "resubmit", "void"):
             return jsonable(getattr(svc, action)(actor, expense_id))
+        if action == "receipt":  # attach a stored receipt to a draft: its owner only, and only one they may read
+            sha = str(body.get("sha256", ""))
+            if receipts.find(sha) is None or not receipt_readable(_viewer(x_yoraito_user, x_yoraito_roles), sha):
+                raise NotFound(f"no receipt {sha[:12]}")
+            return jsonable(svc.update(actor, expense_id, receipt_sha256=sha))
         if action == "approve":
             return jsonable(svc.approve(actor, expense_id, body.get("comment", "")))
         if action == "reject":

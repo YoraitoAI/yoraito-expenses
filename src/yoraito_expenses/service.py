@@ -17,6 +17,7 @@ from decimal import Decimal
 from . import policy as pol
 from . import budgets as bud
 from . import categories as cat
+from . import cards
 from . import delegations as dele
 from . import proposals as prop
 from . import states
@@ -164,6 +165,89 @@ class ExpenseService:
         self._pending(proposal_id, actor)
         self.log.append("proposal.rejected", proposal_id, actor.user_id, {"comment": comment[:300]}, now)
         return prop.replay_proposals(self.log.read())[proposal_id]
+
+    # corporate-card statements
+    CARD_ROLES = frozenset({pol.FINANCE, pol.CFO, pol.ADMIN})
+
+    def card_lines(self) -> dict[str, dict]:
+        return cards.replay(self.log.read())
+
+    def _card_line(self, line_id: str) -> dict:
+        found = self.card_lines().get(line_id)
+        if found is None:
+            raise NotFound(f"no card line {line_id}")
+        return found
+
+    def _may_decide_line(self, actor: Actor, line: dict) -> None:
+        if actor.user_id != line["cardholder"] and not (self.CARD_ROLES & set(actor.roles)):
+            raise pol.PolicyError("only the cardholder, or finance, can decide a card charge")
+
+    def import_statement(self, actor: Actor, cardholder: str, data: bytes, *, card_label: str = "", filename: str = "",
+                         dayfirst: bool | None = None, charges_negative: bool | None = None,
+                         now: datetime | None = None) -> dict:
+        """Read a statement and keep its new lines for ``cardholder``. A charge already imported is skipped."""
+        if not (self.CARD_ROLES & set(actor.roles)):
+            raise pol.PolicyError("only finance can import a card statement")
+        cardholder = cardholder.strip()
+        if not cardholder:
+            raise ValueError("say whose card this statement is for")
+        lines = cards.with_ids(cards.parse(data, dayfirst=dayfirst, charges_negative=charges_negative))
+        known = self.card_lines()
+        fresh = [ln for ln in lines if ln["line_id"] not in known]
+        statement_id = f"statement-{uuid.uuid4().hex[:12]}"
+        if fresh:
+            self.log.append("card.imported", statement_id, actor.user_id,
+                            {"cardholder": cardholder, "card_label": card_label.strip()[:60], "filename": filename[:120],
+                             "lines": fresh}, now)
+        return {"statement_id": statement_id if fresh else None, "imported": len(fresh), "already_imported": len(lines) - len(fresh),
+                "credits": sum(1 for ln in fresh if cards.is_credit(ln))}
+
+    def match_card_line(self, actor: Actor, line_id: str, expense_id: str, now: datetime | None = None) -> dict:
+        line = self._card_line(line_id)
+        self._may_decide_line(actor, line)
+        if line["dismissed"]:
+            raise ValueError("that charge was dismissed; restore it first")
+        if line["expense_id"]:
+            raise ValueError("that charge is already matched; undo the match first")
+        if cards.is_credit(line):
+            raise ValueError("a refund or payment cannot be matched to an expense")
+        exp = self.get(expense_id)
+        if exp["owner"] != line["cardholder"]:
+            raise ValueError("a card charge can only be matched to an expense of the cardholder")
+        if exp["status"] == states.VOID:
+            raise ValueError("that expense was voided")
+        if any(other["expense_id"] == expense_id for other in self.card_lines().values()):
+            raise ValueError("that expense is already matched to another charge")
+        self.log.append("card.matched", line_id, actor.user_id, {"expense_id": expense_id}, now)
+        return self.card_lines()[line_id]
+
+    def unmatch_card_line(self, actor: Actor, line_id: str, now: datetime | None = None) -> dict:
+        line = self._card_line(line_id)
+        self._may_decide_line(actor, line)
+        if not line["expense_id"]:
+            raise ValueError("that charge is not matched")
+        self.log.append("card.unmatched", line_id, actor.user_id, {}, now)
+        return self.card_lines()[line_id]
+
+    def dismiss_card_line(self, actor: Actor, line_id: str, note: str, now: datetime | None = None) -> dict:
+        """Mark a charge as not needing an expense (a personal charge being repaid, a refund already handled). A note is required."""
+        line = self._card_line(line_id)
+        self._may_decide_line(actor, line)
+        note = note.strip()
+        if not note:
+            raise ValueError("say why this charge needs no expense")
+        if line["dismissed"]:
+            raise ValueError("that charge is already dismissed")
+        self.log.append("card.dismissed", line_id, actor.user_id, {"note": note[:300]}, now)
+        return self.card_lines()[line_id]
+
+    def restore_card_line(self, actor: Actor, line_id: str, now: datetime | None = None) -> dict:
+        line = self._card_line(line_id)
+        self._may_decide_line(actor, line)
+        if not line["dismissed"]:
+            raise ValueError("that charge is not dismissed")
+        self.log.append("card.restored", line_id, actor.user_id, {}, now)
+        return self.card_lines()[line_id]
 
     # delegation
     def delegations(self) -> dict[str, dict]:

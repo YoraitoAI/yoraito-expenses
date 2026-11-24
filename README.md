@@ -465,21 +465,26 @@ stored secret unreadable*, so everyone with two-factor on must be reset, and eve
 client can sign in as a person; until then use the default mode for it), email password reset, and a team structure (so a manager sees
 only their reports). Failure counters live in memory, so a restart clears them.
 
-### Notifications (Slack-style webhook, and email)
+### Card statements
 
-Off unless configured. Both channels read the audit log and change nothing, deliver each message at least once and in order, and
-start from *now* when first enabled (turning them on does not announce history). **Messages are minimal by default**: who and what
-happened ("alice's expense was approved by bob"), never the vendor, amount or a rejection reason. `YORAITO_NOTIFY_DETAIL=full`
-adds them, for a channel you trust with that.
+Finance imports a company-card statement (**CSV or OFX/QFX**) for one cardholder, and each charge is matched to an expense so
+nothing is left without a receipt. Open **Cards** in the navigation (finance always sees it; a cardholder sees it once they have charges).
 
-- **Webhook** (Slack, Teams, anything that takes `{"text": ...}`): `YORAITO_NOTIFY_WEBHOOK=https://...`. The address is checked
-  (https/http only, no credentials, no private or cloud-metadata target, no redirects); `YORAITO_NOTIFY_ALLOW_PRIVATE=1` for a
-  receiver on your own network.
-- **Email over SMTP**: `YORAITO_NOTIFY_SMTP_HOST`, `..._SMTP_FROM`, and `..._EMAILS` (who to write to, as
-  `alice=alice@example.com,bob=bob@example.com`). Optional: `..._SMTP_PORT`, `..._SMTP_USER` + `..._SMTP_PASSWORD`,
-  `..._SMTP_SECURITY` (`starttls` default on 587, `ssl` on 465; `none` only for localhost), and `..._EMAIL_APPROVERS` (names from
-  `EMAILS` who hear when something is *submitted*). The person whose expense it is hears when it is approved, rejected or paid.
-  Recipients are fixed by you: nothing a user types ever becomes an address. A password is never sent unencrypted.
+- **Import** (finance, CFO, admin): name the cardholder and choose the file. The columns are found by their headings (date,
+  description or merchant, amount, or debit and credit). Charges may be signed either way; the file is read to work out which. If
+  dates could be day/month or month/day, you are asked to say which; it is never guessed. Importing the same statement again, or two
+  statements that overlap, adds only the charges not already on file.
+- **Matching is a suggestion a person confirms.** The engine proposes an expense of the cardholder with the *exact* amount, dated
+  within a few days (a card posts later than the purchase), ranked by how alike the vendor names are. Suggestions only name
+  expenses the viewer may already read, so a private draft is never shown to finance. The cardholder (or finance) presses **Match**.
+- **What is left:** "Needs attention" shows a charge with no expense, a suggestion to confirm, and a matched expense with no
+  receipt. For a draft, **Attach receipt** uploads it on the spot; for a submitted expense, open it (recall it to add one).
+  A charge that needs no expense (personal, being repaid) is dismissed with a written reason; a refund is shown as a refund.
+- **Who sees what:** a cardholder sees their own charges; finance, CFO and admin see everyone's. Someone else's charge answers the
+  same as one that does not exist. Every import, match, dismissal and undo is an entry in the audit trail.
+
+Not built: virtual cards and a live feed from a card issuer (those need an issuer's API and agreement); a charge split across
+several expenses (one charge matches one expense).
 
 ### Connect an AI client (MCP)
 
