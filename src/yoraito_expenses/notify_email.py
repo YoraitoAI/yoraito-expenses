@@ -124,3 +124,34 @@ def from_env(env: dict[str, str], state_path: Path) -> EmailNotifier | None:
         raise SystemExit(f"{p}EMAIL_APPROVERS names someone with no address in {p}EMAILS: {', '.join(unknown)}")
     return EmailNotifier(SmtpConfig(host, port, sender, security, user, password), people, approvers, state_path,
                          env.get(p + "DETAIL", "minimal"))
+
+
+class Mailer:
+    """Sends one plain message to an address an administrator fixed. For mail that is not about an expense (password reset)."""
+
+    def __init__(self, config: SmtpConfig, people: dict[str, str], *, connect=None) -> None:
+        self.config, self.people = config, people
+        self._notifier = EmailNotifier(config, people, [], Path("unused"), connect=connect)
+
+    def address(self, user_id: str) -> str | None:
+        return self.people.get(user_id)
+
+    def send(self, to: str, subject: str, text: str) -> None:
+        if not _ADDRESS.match(to):
+            raise DeliveryError("not an address")
+        msg = EmailMessage()
+        msg["From"], msg["To"], msg["Subject"] = self.config.sender, to, _clean(subject, 120)
+        msg.set_content(text)
+        try:
+            with self._notifier.connect() as smtp:
+                if self.config.user:
+                    smtp.login(self.config.user, self.config.password)
+                smtp.send_message(msg)
+        except (smtplib.SMTPException, OSError, ssl.SSLError) as exc:
+            raise DeliveryError(f"could not send the email: {type(exc).__name__}") from None
+
+
+def mailer_from_env(env: dict[str, str]) -> Mailer | None:
+    """A mailer from the same settings as email notifications, or None when email is not set up."""
+    found = from_env(env, Path("unused"))
+    return Mailer(found.config, found.people) if found else None

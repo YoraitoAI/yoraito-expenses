@@ -258,6 +258,9 @@ class UserStore:
         from .tokens import TokenStore  # here, not at the top: tokens.py uses this module's file helpers
 
         self.tokens = TokenStore(Path(directory) / "tokens.json", self._token_digest, clock, lambda *a: self._audit(*a))
+        from .resets import ResetStore
+
+        self.resets = ResetStore(Path(directory) / "password-resets.json", self._reset_digest, clock)
 
     # ── files ───────────────────────────────────────────────────────────────────────────────────────────────────
     def _read_users(self) -> dict:
@@ -740,6 +743,38 @@ class UserStore:
         # its own domain: a session token can never be mistaken for an access token, nor the reverse
         return hmac.new(self._pepper(), b"access-token:" + token.encode("utf-8"), hashlib.sha256).hexdigest()
 
+    def _reset_digest(self, token: str) -> str:
+        return hmac.new(self._pepper(), b"password-reset:" + token.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    # ── password reset by email (see resets.py) ──
+    def request_reset(self, user_id: str) -> str | None:
+        """A reset link secret for an account that can use one (it exists and is enabled), or None. The caller must not say which."""
+        try:
+            name = valid_user_id(user_id)
+        except AuthError:
+            return None
+        user = self.get(name)
+        if user is None or user.disabled:
+            return None
+        secret = self.resets.issue(name)
+        if secret is not None:
+            self._audit("user.reset_requested", name, name, {})
+        return secret
+
+    def complete_reset(self, secret: str, new_password: str) -> User:
+        """Choose a new password with a reset link. A password that is too weak does not use the link up. Two-factor still applies."""
+        who = self.resets.peek(secret)
+        if who is None:
+            raise AuthError("invalid_reset", "This link has expired or has already been used. Ask for a new one.")
+        check_password(new_password, who)
+        who = self.resets.consume(secret)  # exactly one caller gets here with the link
+        if who is None:
+            raise AuthError("invalid_reset", "This link has expired or has already been used. Ask for a new one.")
+        user = self.get(who)
+        if user is None or user.disabled:
+            raise AuthError("invalid_reset", "This link has expired or has already been used. Ask for a new one.")
+        return self.reset_password(who, new_password, must_change=False, by="reset-link")
+
     # ── personal access tokens (see tokens.py) ──
     def create_token(self, user_id: str, name: str, scope: str, days: int | None = None) -> tuple[str, dict]:
         """A new access token for the account. ``full`` is refused to an account whose roles require two-factor sign-in."""
@@ -824,4 +859,5 @@ class UserStore:
                 self._flush_sessions()
         # a changed or reset password, a disabled account or a reset second factor also ends every access token: the usual reason
         # is that something may have leaked, and a token must not outlive the credential it was issued under
+        self.resets.revoke_all(user_id)  # a reset link must not outlive the password change that made it unnecessary
         return len(gone) + self.tokens.revoke_all(user_id, "system")

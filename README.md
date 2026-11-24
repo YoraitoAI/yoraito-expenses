@@ -461,6 +461,16 @@ hashes. Turning it off, or making new recovery codes, needs the password and a c
 `yoraito-expenses user mfa-reset NAME`; the person is signed out and sets it up again. *Changing or losing the install key makes every
 stored secret unreadable*, so everyone with two-factor on must be reset, and everyone is signed out: keep the key.
 
+**Forgotten password, by email.** Off unless email is set up (the `YORAITO_NOTIFY_SMTP_*` and `YORAITO_NOTIFY_EMAILS` settings from
+"Notifications") **and** `YORAITO_EXPENSES_PUBLIC_URL` is set to where people open the app (for example `https://expenses.example.com`;
+https unless it is this computer). The sign-in page then offers **Forgot your password?**. The link goes only to the address an
+administrator fixed for that account, is built from that setting (never from the request), works **once for 30 minutes**, and the newest
+request replaces older ones. The secret sits after the `#` in the link, so no server or log ever sees it. Asking always gets the same
+answer, whether or not the account exists, is disabled or has no address, and the email is sent in the background, so nothing leaks who
+has an account. At most 3 requests an hour per account and 30 an hour for the install. A reset changes the password only: **two-factor
+still applies**, the person's sessions and access tokens end, a lockout clears, and it is recorded in the log (never the link). Someone
+with no address on file still asks an administrator.
+
 **Access tokens.** A program (an AI client, a script) can act as you without your password. On your **account page**, create a
 token: a name, what it may do, and how long it lasts (90 days by default, 365 at most). It is shown once and only its hash is kept.
 

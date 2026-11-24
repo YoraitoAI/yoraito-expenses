@@ -28,6 +28,7 @@ from yoraito_core.secretstore import KeyringSecretStore
 from yoraito_core.storage import SnapshotStore
 
 from . import __version__, activity, ai_assist, auth_web, cards, evidence, export, journals as journals_mod, mailbox as mailbox_mod, notify, receipts, report_pdf, reports, snapshots, visibility, webauth
+from . import notify_email, resets as resets_mod
 from . import trips as trips_mod
 from .capture import ScanService, review
 from .duplicates import find_duplicates
@@ -182,7 +183,8 @@ def default_service() -> ExpenseService:
 
 def create_app(service: ExpenseService | None = None, *, port: int | None = None, guard: bool = True,
                scans: ScanService | None = None, assistant: ai_assist.Assistant | None = None,
-               users: UserStore | None = None, mailbox=None) -> FastAPI:
+               users: UserStore | None = None, mailbox=None, mailer: notify_email.Mailer | None = None,
+               public_url: str = "") -> FastAPI:
     svc = service or default_service()
     scans = scans or ScanService()
     app = FastAPI(title="yoraito-expenses", version=__version__)
@@ -217,10 +219,15 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         uploaders = [e["actor"] for e in svc.log.read(sha) if e["type"] == "receipt.uploaded"]
         return visibility.can_see_receipt(viewer.user_id, roles_of(viewer), sha, uploaders, svc.all().values(), team_of(viewer))
 
+    can_reset = mailer is not None and bool(public_url)  # password reset by email needs a mailbox to send from and a link to send
+
     @app.get("/api/auth/mode")
     def auth_mode():
         """How people are identified here. Public, because the sign-in page needs it before anyone is signed in."""
-        return {"mode": "users" if users is not None else "headers"}
+        found = {"mode": "users" if users is not None else "headers"}
+        if users is not None and can_reset:
+            found["reset"] = True  # only said when it is true, so the answer is unchanged where reset is not set up
+        return found
 
     @app.exception_handler(PolicyError)
     @app.exception_handler(TransitionError)
@@ -870,7 +877,19 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
                 for ds, (sid, created) in snapshots.sync(store, TENANT, svc.log.read()).items()}
 
     if users is not None:
-        auth_web.add_auth_routes(app, users, secure_cookie=os.environ.get("YORAITO_EXPENSES_COOKIE_SECURE") == "1")
+        def send_reset(user_id: str, secret: str) -> None:
+            try:
+                mailer.send(mailer.people[user_id], "Reset your Yoraito Expenses password",
+                            "Someone asked to reset the password for your account.\n\n"
+                            f"Open this link within 30 minutes to choose a new one (it works once):\n{resets_mod.link_for(public_url, secret)}\n\n"
+                            "If it was not you, ignore this email: nothing changes unless the link is opened. "
+                            "Two-factor sign-in, if you use it, still applies.\n")
+            except Exception:  # nothing to tell the asker, and nothing secret to log
+                pass
+
+        auth_web.add_auth_routes(app, users, secure_cookie=os.environ.get("YORAITO_EXPENSES_COOKIE_SECURE") == "1",
+                                 send_reset=send_reset if can_reset else None,
+                                 address_of=(mailer.address if mailer else (lambda u: None)))
     if not guard:
         return app
     if port is None:
@@ -882,7 +901,8 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         extra = allowed_hosts(dict(os.environ))
         webauth.add_ui(app)
         guarded = auth_web.UserGuard(app, store=users, port=port, install_key=install_key,
-                                     open_paths=("/api/health", "/", "/api/auth/mode", "/api/auth/login", "/api/auth/mfa"), open_prefixes=("/assets/",))
+                                     open_paths=("/api/health", "/", "/api/auth/mode", "/api/auth/login", "/api/auth/mfa",
+                                                                   "/api/auth/reset/request", "/api/auth/reset/complete"), open_prefixes=("/assets/",))
         guarded.hosts |= set(extra)
         guarded.origins |= {f"{scheme}://{h}" for h in extra for scheme in ("http", "https")}
         published = public_port(port)
@@ -922,4 +942,5 @@ def run(host: str = "127.0.0.1", port: int = 8787) -> None:
     # A bad setting stops startup here.
     for notifier in notify.all_from_env(dict(os.environ), data_root()):
         notifier.start(lambda: (svc.log.read(), svc.all()))
-    uvicorn.run(create_app(svc, port=port, scans=scans, mailbox=mailbox), host=host, port=port)
+    uvicorn.run(create_app(svc, port=port, scans=scans, mailbox=mailbox, mailer=notify_email.mailer_from_env(dict(os.environ)),
+                           public_url=resets_mod.public_url_from_env(dict(os.environ))), host=host, port=port)
