@@ -177,3 +177,10 @@ describe("AI help", () => {
     expect(assistWarning({ mode: "cloud", model: "gpt-x", local: false })).toMatch(/never the image.*cloud provider/);
   });
 });
+
+describe("trip on the expense form", () => {
+  it("is sent only when one is chosen", () => {
+    expect(toPayload({ ...good(), trip_id: "trip-abc" }, "USD", null).trip_id).toBe("trip-abc");
+    expect("trip_id" in toPayload(good(), "USD", null)).toBe(false);
+  });
+});

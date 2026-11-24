@@ -27,6 +27,7 @@ from yoraito_core.mcp.values import jsonable
 from yoraito_core.secretstore import KeyringSecretStore
 from yoraito_core.storage import SnapshotStore
 
+from . import trips as trips_mod
 from . import __version__, activity, ai_assist, auth_web, evidence, export, notify, receipts, report_pdf, reports, snapshots, visibility, webauth
 from .capture import ScanService, review
 from .duplicates import find_duplicates
@@ -271,7 +272,7 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
             exp = svc.create(actor, body["amount"], body["currency"], body["vendor"], date.fromisoformat(body["date"]),
                              category_id=body.get("category_id"), description=body.get("description", ""),
                              department=body.get("department"), project_id=body.get("project_id"),
-                             fx_rate=body.get("fx_rate"), splits=body.get("splits"),
+                             trip_id=body.get("trip_id"), fx_rate=body.get("fx_rate"), splits=body.get("splits"),
                              receipt_sha256=sha, ocr_result=ocr_result)
         except KeyError as exc:
             raise HTTPException(422, f"missing field: {exc.args[0]}") from None
@@ -428,6 +429,50 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
     def revoke_delegation(delegation_id: str, x_yoraito_user: str | None = Header(None),
                           x_yoraito_roles: str | None = Header(None)):
         return jsonable(svc.revoke_delegation(_actor(x_yoraito_user, x_yoraito_roles), delegation_id))
+
+    @app.get("/api/trips")
+    def list_trips(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Trips, newest first, each with what has been spent. A traveller sees their own; managers, finance, the CFO and admins
+        (who decide them) see all. Drafts are counted only for the traveller."""
+        viewer = _viewer(x_yoraito_user, x_yoraito_roles)
+        everyone = viewer is None or bool(roles_of(viewer) & trips_mod.APPROVERS)
+        everything = list(svc.all().values())
+        rows = []
+        for t in svc.trips().values():
+            if not everyone and t["owner"] != viewer.user_id:
+                continue
+            mine = viewer is None or t["owner"] == viewer.user_id
+            rows.append({**t, "summary": trips_mod.summarize(t, everything, owner_view=mine)})
+        rows.sort(key=lambda t: (t["start"], t["trip_id"]), reverse=True)
+        return jsonable(rows)
+
+    @app.post("/api/trips")
+    def request_trip(body: dict = Body(...), x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        try:
+            return jsonable(svc.request_trip(_actor(x_yoraito_user, x_yoraito_roles), str(body["name"]), str(body["destination"]),
+                                             date.fromisoformat(body["start"]), date.fromisoformat(body["end"]),
+                                             str(body.get("purpose") or ""), body.get("budget")))
+        except KeyError as exc:
+            raise HTTPException(422, f"missing field: {exc.args[0]}") from None
+
+    def _trip_visible(trip_id: str, user: str | None, roles: str | None) -> None:
+        viewer = _viewer(user, roles)
+        found = svc.trips().get(trip_id)
+        if found is None or (viewer is not None and not (roles_of(viewer) & trips_mod.APPROVERS) and found["owner"] != viewer.user_id):
+            raise NotFound(f"no trip {trip_id}")  # someone else's trip looks the same as one that does not exist
+
+    @app.post("/api/trips/{trip_id}/{action}")
+    def decide_trip(trip_id: str, action: str, body: dict = Body(default={}), x_yoraito_user: str | None = Header(None),
+                    x_yoraito_roles: str | None = Header(None)):
+        _trip_visible(trip_id, x_yoraito_user, x_yoraito_roles)
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
+        if action == "approve":
+            return jsonable(svc.decide_trip(actor, trip_id, True, str(body.get("comment", ""))))
+        if action == "reject":
+            return jsonable(svc.decide_trip(actor, trip_id, False, str(body.get("comment", ""))))
+        if action == "cancel":
+            return jsonable(svc.cancel_trip(actor, trip_id))
+        raise HTTPException(404, f"unknown action {action!r}")
 
     @app.get("/api/activity")
     def my_activity(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):

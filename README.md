@@ -465,6 +465,25 @@ stored secret unreadable*, so everyone with two-factor on must be reset, and eve
 client can sign in as a person; until then use the default mode for it), email password reset, and a team structure (so a manager sees
 only their reports). Failure counters live in memory, so a restart clears them.
 
+### Trips
+
+Ask before you travel. Open **Trips**, give a name, where, the dates and (optionally) a budget in the company currency, and ask
+for approval. A manager, finance, the CFO or an admin approves or declines it (a decline needs a reason, and nobody approves their
+own trip while segregation of duties is on). Once it is approved, the **Trip** choice appears on the expense form, and each trip
+shows what has been spent against its budget and lists its expenses.
+
+- **Strict where a wrong link would mislead:** an expense goes only on its owner's own, approved trip, and its date must be within
+  7 days of the trip (a late taxi, a hotel invoiced after checkout). A trip with expenses on it cannot be cancelled until they are
+  voided. A drafted expense can be moved onto or off a trip; the date is checked again when it changes.
+- **Loose where real life is messy:** going over a trip's budget never blocks an expense. It puts a visible flag on it for the
+  approver ("over the trip budget of 300.00 for Berlin conference (would be 350.00)"), as budgets and category limits do.
+- **Who sees what:** a traveller sees their own trips; managers, finance, the CFO and admins see all, because they decide them.
+  Drafts count toward a trip's spend only for the traveller (they are private until submitted). Someone else's trip answers the same
+  as one that does not exist. Every request, decision and cancellation is an entry in the audit trail.
+
+Not built: booking (flights, hotels, cars) and itineraries, which need a travel provider; a trip budget that adds an approval level
+the way a department budget does (it flags only); and a per-trip line in the spend report (the Trips page has the totals).
+
 ### Connect an AI client (MCP)
 
 ```bash

@@ -34,6 +34,7 @@ export interface Expense {
   category_id?: string | null;
   department?: string | null;
   project_id?: string | null;
+  trip_id?: string | null;
   description?: string;
   receipt_sha256?: string | null;
   levels: string[];
