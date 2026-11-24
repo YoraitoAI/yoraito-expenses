@@ -502,6 +502,105 @@ file**: import a small journal first. Not built: pushing entries straight into a
 connector write support in `yoraito-core`), tax codes (every line is "Tax Exempt"), and expenses paid by a company card posting to a
 card clearing account instead of the payable account.
 
+### Trips
+
+Ask before you travel. Open **Trips**, give a name, where, the dates and (optionally) a budget in the company currency, and ask
+for approval. A manager, finance, the CFO or an admin approves or declines it (a decline needs a reason, and nobody approves their
+own trip while segregation of duties is on). Once it is approved, the **Trip** choice appears on the expense form, and each trip
+shows what has been spent against its budget and lists its expenses.
+
+- **Strict where a wrong link would mislead:** an expense goes only on its owner's own, approved trip, and its date must be within
+  7 days of the trip (a late taxi, a hotel invoiced after checkout). A trip with expenses on it cannot be cancelled until they are
+  voided. A drafted expense can be moved onto or off a trip; the date is checked again when it changes.
+- **Loose where real life is messy:** going over a trip's budget never blocks an expense. It puts a visible flag on it for the
+  approver ("over the trip budget of 300.00 for Berlin conference (would be 350.00)"), as budgets and category limits do.
+- **Who sees what:** a traveller sees their own trips; managers, finance, the CFO and admins see all, because they decide them.
+  Drafts count toward a trip's spend only for the traveller (they are private until submitted). Someone else's trip answers the same
+  as one that does not exist. Every request, decision and cancellation is an entry in the audit trail.
+
+Not built: booking (flights, hotels, cars) and itineraries, which need a travel provider; a trip budget that adds an approval level
+the way a department budget does (it flags only); and a per-trip line in the spend report (the Trips page has the totals).
+
+### Card statements
+
+Finance imports a company-card statement (**CSV or OFX/QFX**) for one cardholder, and each charge is matched to an expense so
+nothing is left without a receipt. Open **Cards** in the navigation (finance always sees it; a cardholder sees it once they have charges).
+
+- **Import** (finance, CFO, admin): name the cardholder and choose the file. The columns are found by their headings (date,
+  description or merchant, amount, or debit and credit). Charges may be signed either way; the file is read to work out which. If
+  dates could be day/month or month/day, you are asked to say which; it is never guessed. Importing the same statement again, or two
+  statements that overlap, adds only the charges not already on file.
+- **Matching is a suggestion a person confirms.** The engine proposes an expense of the cardholder with the *exact* amount, dated
+  within a few days (a card posts later than the purchase), ranked by how alike the vendor names are. Suggestions only name
+  expenses the viewer may already read, so a private draft is never shown to finance. The cardholder (or finance) presses **Match**.
+- **What is left:** "Needs attention" shows a charge with no expense, a suggestion to confirm, and a matched expense with no
+  receipt. For a draft, **Attach receipt** uploads it on the spot; for a submitted expense, open it (recall it to add one).
+  A charge that needs no expense (personal, being repaid) is dismissed with a written reason; a refund is shown as a refund.
+- **Who sees what:** a cardholder sees their own charges; finance, CFO and admin see everyone's. Someone else's charge answers the
+  same as one that does not exist. Every import, match, dismissal and undo is an entry in the audit trail.
+
+Not built: virtual cards and a live feed from a card issuer (those need an issuer's API and agreement); a charge split across
+several expenses (one charge matches one expense).
+
+### Notifications (Slack-style webhook, and email)
+
+Off unless configured. Both channels read the audit log and change nothing, deliver each message at least once and in order, and
+start from *now* when first enabled (turning them on does not announce history). **Messages are minimal by default**: who and what
+happened ("alice's expense was approved by bob"), never the vendor, amount or a rejection reason. `YORAITO_NOTIFY_DETAIL=full`
+adds them, for a channel you trust with that.
+
+- **Webhook** (Slack, Teams, anything that takes `{"text": ...}`): `YORAITO_NOTIFY_WEBHOOK=https://...`. The address is checked
+  (https/http only, no credentials, no private or cloud-metadata target, no redirects); `YORAITO_NOTIFY_ALLOW_PRIVATE=1` for a
+  receiver on your own network.
+- **Email over SMTP**: `YORAITO_NOTIFY_SMTP_HOST`, `..._SMTP_FROM`, and `..._EMAILS` (who to write to, as
+  `alice=alice@example.com,bob=bob@example.com`). Optional: `..._SMTP_PORT`, `..._SMTP_USER` + `..._SMTP_PASSWORD`,
+  `..._SMTP_SECURITY` (`starttls` default on 587, `ssl` on 465; `none` only for localhost), and `..._EMAIL_APPROVERS` (names from
+  `EMAILS` who hear when something is *submitted*). The person whose expense it is hears when it is approved, rejected or paid.
+  Recipients are fixed by you: nothing a user types ever becomes an address. A password is never sent unencrypted.
+
+### Receipts by email
+
+Forward a receipt to a mailbox the daemon reads over IMAP, and it arrives as your upload, scanned, ready to confirm. Off unless
+`YORAITO_EXPENSES_IMAP_HOST` is set. Settings (all `YORAITO_EXPENSES_IMAP_...`): `HOST`, `USER`, `PASSWORD`, `SENDERS`
+(`alice@example.com=alice,bob@example.com=bob`: who may send, and whose account it lands in), optional `PORT` (993), `FOLDER`
+(INBOX), `INTERVAL` (seconds, default 300, minimum 30), `REQUIRE_AUTH` (default on). TLS is required except on localhost.
+
+It is built for an inbox anyone can write to:
+
+- **Read only.** The folder is opened read-only and messages are fetched with `BODY.PEEK`: nothing is deleted, moved or marked read.
+- **Only known senders**, and by default only mail the provider marked `dkim=pass` or `dmarc=pass` in `Authentication-Results`.
+  That header is your mail provider's word: use one that discards a forged copy (the large ones do). Anything else stores nothing,
+  sends no reply (so it cannot be used to bounce mail at someone), and is recorded as rejected.
+- **Only real receipts.** PNG, JPEG, WebP and PDF attachments, identified by their bytes, at most 5 a message and the usual size cap.
+  Message text, HTML and links are never read or followed.
+- **Never an expense by itself.** The receipt is the sender's upload and is scanned; they confirm what it becomes.
+- **Every message accounted for.** Each is processed once (Message-ID, and each file by SHA-256), and `GET /api/mailbox` lists every
+  message seen and what happened to it (finance and admin see all; everyone else, their own). A mailbox that is down is retried.
+
+**The Inbox screen** (offered in the navigation once the mailbox is set up) lists each message and what happened to it, with the
+receipt beside it and a **Make an expense** button that opens the usual capture form on that receipt, already read. Finance and
+admin see every message, including the rejected ones, to answer "did it arrive?"; they cannot open someone else's receipt until it
+is on an expense they may read.
+
+**A receipt written in the message** (an order confirmation with no attachment) is kept too: if the text has an amount and a money
+word, it is saved as a PDF of the message text (HTML reduced to plain text; scripts, links and images dropped), then read like any
+other receipt. Ordinary chat is not kept.
+
+**Gmail and Microsoft 365** sign in with OAuth instead of a password. Create an OAuth client in your Google Cloud or Entra (Azure)
+tenant (a *desktop / public client*, with a `http://127.0.0.1` redirect), then set
+`YORAITO_EXPENSES_IMAP_AUTH=google` (or `microsoft`), `..._IMAP_USER`, `..._IMAP_OAUTH_CLIENT_ID`, `..._IMAP_SENDERS`, and for
+Microsoft `..._IMAP_OAUTH_TENANT` (your tenant id; default `common`). Google clients also need `..._IMAP_OAUTH_CLIENT_SECRET`.
+`HOST` defaults to `imap.gmail.com` / `outlook.office365.com`. Then run once, with the same settings:
+
+    yoraito-expenses mailbox-authorize
+
+It opens the consent page (read-only mailbox access, authorisation code with PKCE), and keeps only a refresh token in a file only you
+can read (`mailbox-oauth.json`); restart the daemon afterwards. The daemon trades it for short-lived tokens and logs in with
+XOAUTH2. Provider addresses are fixed in code. If access is revoked, the Inbox says so and the same command fixes it. Google
+accounts in "testing" mode expire refresh tokens after 7 days: publish the app internally, or use a Workspace-internal client.
+Tested against a fake provider and a recording IMAP server; **not yet exercised against live Google or Microsoft accounts**, which
+needs your own OAuth client.
+
 ### Connect an AI client (MCP)
 
 ```bash

@@ -7,6 +7,7 @@ import { BudgetsPage } from "./components/BudgetsPage";
 import { ActivityPage } from "./components/ActivityPage";
 import { AccountingPage } from "./components/AccountingPage";
 import { CaptureView } from "./components/CaptureView";
+import { CardsPage } from "./components/CardsPage";
 import { CategoriesPage } from "./components/CategoriesPage";
 import { ChangePasswordForm } from "./components/ChangePasswordForm";
 import { AccessTokensPanel } from "./components/AccessTokensPanel";
@@ -16,12 +17,14 @@ import { DelegationsPage } from "./components/DelegationsPage";
 import { ExpenseDetail } from "./components/ExpenseDetail";
 import { ExpenseList } from "./components/ExpenseList";
 import { IdentityMenu } from "./components/IdentityMenu";
+import { MailboxPage } from "./components/MailboxPage";
 import { MileagePage } from "./components/MileagePage";
 import { ProposalsPage } from "./components/ProposalsPage";
 import { QueuePage } from "./components/QueuePage";
 import { ReimbursementsPage } from "./components/ReimbursementsPage";
 import { ReportsPage } from "./components/ReportsPage";
 import { SessionMenu } from "./components/SessionMenu";
+import { TripsPage } from "./components/TripsPage";
 import { UsersPage } from "./components/UsersPage";
 import { type Delegation, delegatedTo } from "./delegations";
 import { type Identity, loadIdentity, saveIdentity } from "./identity";
@@ -33,6 +36,7 @@ import { btnPrimary } from "./ui/styles";
 const NAV: { label: string; href: string; pages: Route["page"][] }[] = [
   { label: "Expenses", href: "#/", pages: ["list", "expense"] },
   { label: "Waiting for me", href: "#/queue", pages: ["queue"] },
+  { label: "Trips", href: "#/trips", pages: ["trips"] },
   { label: "Activity", href: "#/activity", pages: ["activity"] },
   { label: "Proposals", href: "#/proposals", pages: ["proposals"] },
   { label: "Delegation", href: "#/delegation", pages: ["delegation"] },
@@ -66,6 +70,15 @@ export default function App({ session }: { session?: Session }) {
   useEffect(() => {
     api<Config>("/api/config", identity).then(setConfig).catch(() => setConfig(null));
   }, []);
+  // "Inbox" is offered only where receipts by email is set up, and "Cards" to finance always and to anyone with charges on a card.
+  const [mailboxOn, setMailboxOn] = useState(false);
+  const [cardCharges, setCardCharges] = useState(0);
+  useEffect(() => {
+    api<{ enabled: boolean }>("/api/mailbox", identity).then((m) => setMailboxOn(m.enabled)).catch(() => setMailboxOn(false));
+  }, [identity.user]);
+  useEffect(() => {
+    api<{ lines: unknown[] }>("/api/cards/lines", identity).then((v) => setCardCharges(v.lines.length)).catch(() => setCardCharges(0));
+  }, [identity.user, hash]);
   // How many AI suggestions are waiting for this person, shown beside "Proposals". Re-read on every page change.
   const [waiting, setWaiting] = useState(0);
   const rolesKey = identity.roles.join(",");
@@ -107,7 +120,10 @@ export default function App({ session }: { session?: Session }) {
   // Signed in, only offer the pages this person's roles can use (the daemon enforces it either way); admins also get Users.
   const roles = session ? session.user.roles : identity.roles;
   const offered = session ? NAV.filter((item) => canOpen(item.href, roles)) : NAV;
-  const nav = session && isAdmin(session.user) ? [...offered, { label: "Users", href: "#/users", pages: ["users"] as Route["page"][] }] : offered;
+  const handlesCards = roles.some((r) => ["finance", "cfo", "admin"].includes(r));
+  const withCards = handlesCards || cardCharges > 0 ? [...offered, { label: "Cards", href: "#/cards", pages: ["cards"] as Route["page"][] }] : offered;
+  const withInbox = mailboxOn ? [...withCards, { label: "Inbox", href: "#/mailbox", pages: ["mailbox"] as Route["page"][] }] : withCards;
+  const nav = session && isAdmin(session.user) ? [...withInbox, { label: "Users", href: "#/users", pages: ["users"] as Route["page"][] }] : withInbox;
 
   return (
     <div className="min-h-screen">
@@ -157,7 +173,13 @@ export default function App({ session }: { session?: Session }) {
       )}
       <main className="mx-auto max-w-6xl px-4 py-8">
         {route.page === "new" ? (
-          <CaptureView identity={acting} />
+          <CaptureView identity={acting} receipt={route.receipt} />
+        ) : route.page === "mailbox" ? (
+          <MailboxPage identity={identity} />
+        ) : route.page === "cards" ? (
+          <CardsPage identity={acting} isFinance={handlesCards} />
+        ) : route.page === "trips" ? (
+          <TripsPage identity={acting} currency={currency} />
         ) : route.page === "accounting" ? (
           <AccountingPage identity={acting} currency={currency} />
         ) : route.page === "queue" ? (
