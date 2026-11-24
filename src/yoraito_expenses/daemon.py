@@ -22,6 +22,7 @@ from yoraito_core import installkey
 from yoraito_core.crypto import EnvelopeCipher
 from yoraito_core.localapi import LocalGuard, loopback_hosts, loopback_origins
 from yoraito_core.aiboundary import PolicyError as AiPolicyError
+from yoraito_core.llm import LLMError
 from yoraito_core.mcp.values import jsonable
 from yoraito_core.secretstore import KeyringSecretStore
 from yoraito_core.storage import SnapshotStore
