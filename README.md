@@ -465,6 +465,29 @@ stored secret unreadable*, so everyone with two-factor on must be reset, and eve
 client can sign in as a person; until then use the default mode for it), email password reset, and a team structure (so a manager sees
 only their reports). Failure counters live in memory, so a restart clears them.
 
+### Accounting journals
+
+Finance turns approved expenses into **journal entries** an accountant imports, from **Accounting** in the navigation. Each expense
+is one entry: a debit to the GL account of its category (one debit per split line) and a credit to your payable account. Set that
+account with `YORAITO_GL_PAYABLE` (for example your employee reimbursements payable account); until it is set, nothing can be created.
+Amounts are in the base currency, and a split expense is allocated from its base amount, so every entry balances to the cent.
+
+- **Posted once.** A journal records which expenses it holds; the next one starts with what has not been exported, so nothing is
+  booked twice. Downloading an old journal gives exactly the same file, even if a category has been recoded since.
+- **Nothing guessed.** An approved expense whose category has no GL account is left out and listed, and stays waiting until the
+  category is coded. It is never posted to a made-up account.
+- **Formats:** plain **CSV** (one line per posting), **Xero** manual journal import, and **QuickBooks** IIF general journal. Choose
+  a date range if you close by period. Dates default to the style each product expects (Xero day/month/year, QuickBooks
+  month/day/year); add `?date_format=iso|dmy|mdy` to a download to change it to match your regional settings.
+- **Safe to open:** account codes use a fixed alphabet, and free text has control characters removed and a leading `=`, `+`, `-` or `@`
+  defused, so a vendor name cannot inject a formula, a column or a line.
+- Finance, CFO and admin only. Each export is an entry in the audit trail.
+
+The Xero and QuickBooks layouts follow those products' published import templates but **have not been tried against a live company
+file**: import a small journal first. Not built: pushing entries straight into an accounting system through its API (that needs
+connector write support in `yoraito-core`), tax codes (every line is "Tax Exempt"), and expenses paid by a company card posting to a
+card clearing account instead of the payable account.
+
 ### Connect an AI client (MCP)
 
 ```bash

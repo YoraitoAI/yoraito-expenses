@@ -18,6 +18,7 @@ from . import policy as pol
 from . import budgets as bud
 from . import categories as cat
 from . import delegations as dele
+from . import journals
 from . import proposals as prop
 from . import states
 from .duplicates import find_duplicates
@@ -164,6 +165,56 @@ class ExpenseService:
         self._pending(proposal_id, actor)
         self.log.append("proposal.rejected", proposal_id, actor.user_id, {"comment": comment[:300]}, now)
         return prop.replay_proposals(self.log.read())[proposal_id]
+
+    # accounting journals
+    ACCOUNTING_ROLES = frozenset({pol.FINANCE, pol.CFO, pol.ADMIN})
+
+    def journals(self) -> dict[str, dict]:
+        return journals.replay(self.log.read())
+
+    def journal_ready(self, payable: str, start: date | None = None, end: date | None = None) -> tuple[list[dict], list[dict]]:
+        """``(entries, skipped)``: the journal entries not yet exported, and the expenses that cannot be posted yet (no GL
+        account on their category) with the reason. Skipped ones stay waiting; nothing is posted to a guessed account."""
+        done = journals.exported_ids(self.journals())
+        codes = cat.effective_gl_codes(self.categories())
+        entries, skipped = [], []
+        for e in self.with_gl_account(sorted(self.all().values(), key=lambda x: (str(x["date"]), x["created_at"], x["id"]))):
+            if e["status"] not in journals.EXPORTABLE or e["id"] in done:
+                continue
+            day = journals._day(e)
+            if (start and day < start) or (end and day > end):
+                continue
+            entry = journals.entry_for(e, payable, lambda c: codes.get(c or ""))
+            if entry is None:
+                skipped.append({"id": e["id"], "vendor": e.get("vendor") or "", "owner": e["owner"], "date": str(day),
+                                "reason": "its category has no GL account: set one on the category"})
+            else:
+                entries.append(entry)
+        return entries, skipped
+
+    def create_journal(self, actor: Actor, fmt: str, payable: str | None, start: date | None = None, end: date | None = None,
+                       now: datetime | None = None) -> dict:
+        if not (self.ACCOUNTING_ROLES & set(actor.roles)):
+            raise pol.PolicyError("only finance can export a journal")
+        if fmt not in journals.FORMATS:
+            raise ValueError(f"format must be one of: {', '.join(journals.FORMATS)}")
+        account = cat.check_gl_code(payable)
+        if account is None:
+            raise ValueError("the payable account is not set: set YORAITO_GL_PAYABLE to the GL account the credit side books to "
+                             "(for example your employee reimbursements payable account)")
+        if start and end and start > end:
+            raise ValueError("start is after end")
+        entries, skipped = self.journal_ready(account, start, end)
+        if not entries:
+            why = f" ({len(skipped)} cannot be posted yet: their category has no GL account)" if skipped else ""
+            raise ValueError("nothing to export: every approved expense in that range is already in a journal" + why)
+        total = sum((Decimal(ln["debit"]) for e in entries for ln in e["lines"]), Decimal(0))
+        journal_id = f"journal-{uuid.uuid4().hex[:12]}"
+        self.log.append("journal.exported", journal_id, actor.user_id,
+                        {"format": fmt, "entries": entries, "total": str(total), "currency": self.base_currency, "payable": account,
+                         "start": start, "end": end}, now)
+        found = self.journals()[journal_id]
+        return {**{k: v for k, v in found.items() if k != "entries"}, "skipped": skipped}
 
     # delegation
     def delegations(self) -> dict[str, dict]:
