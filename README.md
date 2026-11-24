@@ -465,26 +465,24 @@ stored secret unreadable*, so everyone with two-factor on must be reset, and eve
 client can sign in as a person; until then use the default mode for it), email password reset, and a team structure (so a manager sees
 only their reports). Failure counters live in memory, so a restart clears them.
 
-### Card statements
+### Trips
 
-Finance imports a company-card statement (**CSV or OFX/QFX**) for one cardholder, and each charge is matched to an expense so
-nothing is left without a receipt. Open **Cards** in the navigation (finance always sees it; a cardholder sees it once they have charges).
+Ask before you travel. Open **Trips**, give a name, where, the dates and (optionally) a budget in the company currency, and ask
+for approval. A manager, finance, the CFO or an admin approves or declines it (a decline needs a reason, and nobody approves their
+own trip while segregation of duties is on). Once it is approved, the **Trip** choice appears on the expense form, and each trip
+shows what has been spent against its budget and lists its expenses.
 
-- **Import** (finance, CFO, admin): name the cardholder and choose the file. The columns are found by their headings (date,
-  description or merchant, amount, or debit and credit). Charges may be signed either way; the file is read to work out which. If
-  dates could be day/month or month/day, you are asked to say which; it is never guessed. Importing the same statement again, or two
-  statements that overlap, adds only the charges not already on file.
-- **Matching is a suggestion a person confirms.** The engine proposes an expense of the cardholder with the *exact* amount, dated
-  within a few days (a card posts later than the purchase), ranked by how alike the vendor names are. Suggestions only name
-  expenses the viewer may already read, so a private draft is never shown to finance. The cardholder (or finance) presses **Match**.
-- **What is left:** "Needs attention" shows a charge with no expense, a suggestion to confirm, and a matched expense with no
-  receipt. For a draft, **Attach receipt** uploads it on the spot; for a submitted expense, open it (recall it to add one).
-  A charge that needs no expense (personal, being repaid) is dismissed with a written reason; a refund is shown as a refund.
-- **Who sees what:** a cardholder sees their own charges; finance, CFO and admin see everyone's. Someone else's charge answers the
-  same as one that does not exist. Every import, match, dismissal and undo is an entry in the audit trail.
+- **Strict where a wrong link would mislead:** an expense goes only on its owner's own, approved trip, and its date must be within
+  7 days of the trip (a late taxi, a hotel invoiced after checkout). A trip with expenses on it cannot be cancelled until they are
+  voided. A drafted expense can be moved onto or off a trip; the date is checked again when it changes.
+- **Loose where real life is messy:** going over a trip's budget never blocks an expense. It puts a visible flag on it for the
+  approver ("over the trip budget of 300.00 for Berlin conference (would be 350.00)"), as budgets and category limits do.
+- **Who sees what:** a traveller sees their own trips; managers, finance, the CFO and admins see all, because they decide them.
+  Drafts count toward a trip's spend only for the traveller (they are private until submitted). Someone else's trip answers the same
+  as one that does not exist. Every request, decision and cancellation is an entry in the audit trail.
 
-Not built: virtual cards and a live feed from a card issuer (those need an issuer's API and agreement); a charge split across
-several expenses (one charge matches one expense).
+Not built: booking (flights, hotels, cars) and itineraries, which need a travel provider; a trip budget that adds an approval level
+the way a department budget does (it flags only); and a per-trip line in the spend report (the Trips page has the totals).
 
 ### Connect an AI client (MCP)
 

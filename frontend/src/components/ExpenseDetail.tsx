@@ -3,6 +3,7 @@ import { api } from "../api";
 import { formatDate, formatMoney, roleLabel } from "../format";
 import type { Identity } from "../identity";
 import type { Expense } from "../types";
+import type { Trip } from "../trips";
 import { Icon } from "../ui/Icon";
 import { card, notice } from "../ui/styles";
 import { ActionPanel } from "./ActionPanel";
@@ -21,6 +22,7 @@ export function ExpenseDetail({ id, identity, segregation }: { id: string; ident
   const [expense, setExpense] = useState<Expense | null>(null);
   const [version, setVersion] = useState(0); // bumped after an action, to reload the expense
   const [error, setError] = useState("");
+  const [trip, setTrip] = useState<Trip | null>(null);
 
   useEffect(() => {
     let current = true;
@@ -33,6 +35,13 @@ export function ExpenseDetail({ id, identity, segregation }: { id: string; ident
       current = false;
     };
   }, [id, identity.user, version]);
+
+  // The trip's name, if the expense is on one the person may see.
+  useEffect(() => {
+    setTrip(null);
+    if (!expense?.trip_id) return;
+    api<Trip[]>("/api/trips", identity).then((all) => setTrip(all.find((t) => t.trip_id === expense.trip_id) ?? null)).catch(() => setTrip(null));
+  }, [expense?.trip_id, identity.user]);
 
   return (
     <section>
@@ -76,6 +85,7 @@ export function ExpenseDetail({ id, identity, segregation }: { id: string; ident
             <Row label="Category">{expense.category_id}</Row>
             <Row label="Department">{expense.department}</Row>
             <Row label="Project">{expense.project_id}</Row>
+            {expense.trip_id && <Row label="Trip">{trip ? `${trip.name} (${trip.start} to ${trip.end})` : "on a trip"}</Row>}
             <Row label="Description">{expense.description}</Row>
             <Row label="Receipt">
               {expense.receipt_sha256 && (

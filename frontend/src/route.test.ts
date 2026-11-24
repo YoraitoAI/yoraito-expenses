@@ -83,10 +83,10 @@ describe("parseRoute", () => {
   });
 });
 
-describe("cards route", () => {
-  it("opens the card statements page", () => {
-    expect(parseRoute("#/cards")).toEqual({ page: "cards" });
-    expect(parseRoute("#/cards/")).toEqual({ page: "cards" });
-    expect(parseRoute("#/card")).toEqual({ page: "list" });
+describe("trips route", () => {
+  it("opens the trips page", () => {
+    expect(parseRoute("#/trips")).toEqual({ page: "trips" });
+    expect(parseRoute("#/trips/")).toEqual({ page: "trips" });
+    expect(parseRoute("#/trip")).toEqual({ page: "list" });
   });
 });

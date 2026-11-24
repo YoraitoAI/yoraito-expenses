@@ -4,6 +4,7 @@ import { type AssistResult, type CategorySuggestion, type Scan, assistWarning, m
 import { type EvidenceField, type EvidenceScan, evidenceFor } from "../evidence";
 import type { Identity } from "../identity";
 import type { Category, Config, Expense, UploadResult } from "../types";
+import { type Trip, tripsForExpenses } from "../trips";
 import { btn, card, notice } from "../ui/styles";
 import { ReceiptEvidence } from "./ReceiptEvidence";
 import { ReceiptForm } from "./ReceiptForm";
@@ -50,6 +51,7 @@ function useScan(sha: string | null, identity: Identity): ScanResponse | null {
 export function CaptureView({ identity, receipt }: { identity: Identity; receipt?: string }) {
   const [config, setConfig] = useState<Config | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [trips, setTrips] = useState<Trip[]>([]);
   const [upload, setUpload] = useState<UploadResult | null>(null);
   const [manual, setManual] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -72,6 +74,7 @@ export function CaptureView({ identity, receipt }: { identity: Identity; receipt
   useEffect(() => {
     api<Config>("/api/config", identity).then(setConfig).catch((e: Error) => setError(e.message));
     api<Category[]>("/api/categories", identity).then(setCategories).catch(() => setCategories([]));
+    api<Trip[]>("/api/trips", identity).then((all) => setTrips(tripsForExpenses(all, identity.user))).catch(() => setTrips([]));
   }, []);
 
   const askAi = async () => {
@@ -235,6 +238,7 @@ export function CaptureView({ identity, receipt }: { identity: Identity; receipt
               prefill={prefill(readScan, pickCategory(scan?.category_suggestion, assist), config.base_currency)}
               baseCurrency={config.base_currency}
               categories={categories}
+              trips={trips}
               receiptSha256={upload?.sha256 ?? null}
               busy={saving || !identity.user.trim()}
               onSubmit={save}

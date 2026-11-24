@@ -6,7 +6,7 @@ import { type SessionUser, isAdmin, toIdentity } from "./auth";
 import { BudgetsPage } from "./components/BudgetsPage";
 import { ActivityPage } from "./components/ActivityPage";
 import { CaptureView } from "./components/CaptureView";
-import { CardsPage } from "./components/CardsPage";
+import { TripsPage } from "./components/TripsPage";
 import { CategoriesPage } from "./components/CategoriesPage";
 import { ChangePasswordForm } from "./components/ChangePasswordForm";
 import { TwoFactorPanel } from "./components/TwoFactorPanel";
@@ -31,6 +31,7 @@ import { btnPrimary } from "./ui/styles";
 const NAV: { label: string; href: string; pages: Route["page"][] }[] = [
   { label: "Expenses", href: "#/", pages: ["list", "expense"] },
   { label: "Waiting for me", href: "#/queue", pages: ["queue"] },
+  { label: "Trips", href: "#/trips", pages: ["trips"] },
   { label: "Activity", href: "#/activity", pages: ["activity"] },
   { label: "Proposals", href: "#/proposals", pages: ["proposals"] },
   { label: "Delegation", href: "#/delegation", pages: ["delegation"] },
@@ -63,13 +64,6 @@ export default function App({ session }: { session?: Session }) {
   useEffect(() => {
     api<Config>("/api/config", identity).then(setConfig).catch(() => setConfig(null));
   }, []);
-  // "Cards" is offered to finance always, and to anyone who has charges on a card.
-  const [cardCharges, setCardCharges] = useState(0);
-  useEffect(() => {
-    api<{ lines: unknown[] }>("/api/cards/lines", identity)
-      .then((v) => setCardCharges(v.lines.length))
-      .catch(() => setCardCharges(0));
-  }, [identity.user, hash]);
   // How many AI suggestions are waiting for this person, shown beside "Proposals". Re-read on every page change.
   const [waiting, setWaiting] = useState(0);
   const rolesKey = identity.roles.join(",");
@@ -111,9 +105,7 @@ export default function App({ session }: { session?: Session }) {
   // Signed in, only offer the pages this person's roles can use (the daemon enforces it either way); admins also get Users.
   const roles = session ? session.user.roles : identity.roles;
   const offered = session ? NAV.filter((item) => canOpen(item.href, roles)) : NAV;
-  const handlesCards = roles.some((r) => ["finance", "cfo", "admin"].includes(r));
-  const withCards = handlesCards || cardCharges > 0 ? [...offered, { label: "Cards", href: "#/cards", pages: ["cards"] as Route["page"][] }] : offered;
-  const nav = session && isAdmin(session.user) ? [...withCards, { label: "Users", href: "#/users", pages: ["users"] as Route["page"][] }] : withCards;
+  const nav = session && isAdmin(session.user) ? [...offered, { label: "Users", href: "#/users", pages: ["users"] as Route["page"][] }] : offered;
 
   return (
     <div className="min-h-screen">
@@ -164,8 +156,8 @@ export default function App({ session }: { session?: Session }) {
       <main className="mx-auto max-w-6xl px-4 py-8">
         {route.page === "new" ? (
           <CaptureView identity={acting} />
-        ) : route.page === "cards" ? (
-          <CardsPage identity={acting} isFinance={roles.some((r) => ["finance", "cfo", "admin"].includes(r))} />
+        ) : route.page === "trips" ? (
+          <TripsPage identity={acting} currency={currency} />
         ) : route.page === "queue" ? (
           <QueuePage identity={acting} segregation={segregation} />
         ) : route.page === "proposals" ? (

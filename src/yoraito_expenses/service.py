@@ -19,6 +19,7 @@ from . import budgets as bud
 from . import categories as cat
 from . import cards
 from . import delegations as dele
+from . import trips
 from . import proposals as prop
 from . import states
 from .duplicates import find_duplicates
@@ -185,7 +186,6 @@ class ExpenseService:
     def import_statement(self, actor: Actor, cardholder: str, data: bytes, *, card_label: str = "", filename: str = "",
                          dayfirst: bool | None = None, charges_negative: bool | None = None,
                          now: datetime | None = None) -> dict:
-        """Read a statement and keep its new lines for ``cardholder``. A charge already imported is skipped."""
         if not (self.CARD_ROLES & set(actor.roles)):
             raise pol.PolicyError("only finance can import a card statement")
         cardholder = cardholder.strip()
@@ -230,7 +230,6 @@ class ExpenseService:
         return self.card_lines()[line_id]
 
     def dismiss_card_line(self, actor: Actor, line_id: str, note: str, now: datetime | None = None) -> dict:
-        """Mark a charge as not needing an expense (a personal charge being repaid, a refund already handled). A note is required."""
         line = self._card_line(line_id)
         self._may_decide_line(actor, line)
         note = note.strip()
@@ -248,6 +247,86 @@ class ExpenseService:
             raise ValueError("that charge is not dismissed")
         self.log.append("card.restored", line_id, actor.user_id, {}, now)
         return self.card_lines()[line_id]
+
+    # trips
+    def trips(self) -> dict[str, dict]:
+        return trips.replay(self.log.read())
+
+    def _trip(self, trip_id: str) -> dict:
+        found = self.trips().get(trip_id)
+        if found is None:
+            raise NotFound(f"no trip {trip_id}")
+        return found
+
+    def _check_trip(self, owner: str, trip_id: str | None, on: date) -> None:
+        if not trip_id:
+            return
+        trip = self._trip(trip_id)
+        if trip["owner"] != owner:
+            raise ValueError("that is not your trip")
+        if trip["status"] != trips.APPROVED:
+            raise ValueError(f"that trip is {trip['status']}; expenses can only go on an approved trip")
+        first, last = trips.window(trip)
+        if not first <= on <= last:
+            raise ValueError(f"the expense is dated {on}, more than {trips.WINDOW_DAYS} days away from the trip "
+                             f"({trip['start']} to {trip['end']})")
+
+    def _trip_flags(self, exp: dict, everything: list[dict]) -> list[str]:
+        trip = self.trips().get(exp.get("trip_id") or "")
+        if trip is None or trip["budget"] is None:
+            return []
+        others = [e for e in everything if e["id"] != exp["id"]]
+        spent = trips.summarize(trip, others, owner_view=False)["spent"] + Decimal(str(exp["base_amount"]))
+        if spent > Decimal(str(trip["budget"])):
+            return [f"over the trip budget of {trip['budget']} for {trip['name']} (would be {spent})"]
+        return []
+
+    def request_trip(self, actor: Actor, name: str, destination: str, start: date, end: date, purpose: str = "",
+                     budget=None, now: datetime | None = None) -> dict:
+        name, destination = name.strip(), destination.strip()
+        if not name or not destination:
+            raise ValueError("a trip needs a name and a destination")
+        if len(name) > 80 or len(destination) > 80 or len(purpose) > 500:
+            raise ValueError("the name and destination can be at most 80 characters and the purpose 500")
+        if end < start:
+            raise ValueError("the trip ends before it starts")
+        if (end - start).days + 1 > trips.MAX_DAYS:
+            raise ValueError(f"a trip can last at most {trips.MAX_DAYS} days")
+        limit = None
+        if budget not in (None, ""):
+            limit = parse_amount(budget)
+            if limit <= 0:
+                raise ValueError("a budget must be more than zero")
+            limit = round_money(limit, self.base_currency)
+        trip_id = f"trip-{uuid.uuid4().hex[:12]}"
+        self.log.append("trip.requested", trip_id, actor.user_id,
+                        {"name": name, "destination": destination, "start": start, "end": end, "purpose": purpose.strip(),
+                         "budget": None if limit is None else str(limit)}, now)
+        return self._trip(trip_id)
+
+    def decide_trip(self, actor: Actor, trip_id: str, approve: bool, comment: str = "", now: datetime | None = None) -> dict:
+        trip = self._trip(trip_id)
+        if trip["status"] != trips.REQUESTED:
+            raise states.TransitionError(f"that trip is already {trip['status']}")
+        if not (trips.APPROVERS & set(actor.roles)):
+            raise pol.PolicyError("only a manager, finance, the CFO or an admin can decide a trip")
+        if self.policy.segregation_of_duties and actor.user_id == trip["owner"]:
+            raise pol.PolicyError("nobody can approve their own trip")
+        if not approve and not comment.strip():
+            raise ValueError("a rejection needs a reason")
+        self.log.append("trip.approved" if approve else "trip.rejected", trip_id, actor.user_id, {"comment": comment.strip()[:300]}, now)
+        return self._trip(trip_id)
+
+    def cancel_trip(self, actor: Actor, trip_id: str, now: datetime | None = None) -> dict:
+        trip = self._trip(trip_id)
+        if actor.user_id != trip["owner"] and pol.ADMIN not in actor.roles:
+            raise pol.PolicyError("only the traveller, or an admin, can cancel a trip")
+        if trip["status"] not in (trips.REQUESTED, trips.APPROVED):
+            raise states.TransitionError(f"that trip is already {trip['status']}")
+        if any(e.get("trip_id") == trip_id and e["status"] not in ("void", "rejected") for e in self.all().values()):
+            raise ValueError("expenses are still on this trip: void them or move them first")
+        self.log.append("trip.cancelled", trip_id, actor.user_id, {}, now)
+        return self._trip(trip_id)
 
     # delegation
     def delegations(self) -> dict[str, dict]:
@@ -466,18 +545,21 @@ class ExpenseService:
     def create(self, actor: Actor, amount, currency: str, vendor: str, on: date, *, category_id: str | None = None,
                description: str = "", receipt_sha256: str | None = None, ocr_result: dict | None = None,
                department: str | None = None, project_id: str | None = None, fx_rate=None,
-               splits: list[dict] | None = None, mileage: dict | None = None, now: datetime | None = None) -> dict:
+               splits: list[dict] | None = None, mileage: dict | None = None, trip_id: str | None = None,
+               now: datetime | None = None) -> dict:
         """Create a draft. In another currency than the company's, the exchange rate is required and is kept
         with the expense, so later rate changes never alter it."""
         currency = currency.upper()
         self._check_category(category_id)
+        self._check_trip(actor.user_id, trip_id, on)
         fields = self._money_fields(amount, currency, fx_rate)
         fields["splits"] = self._splits(splits, fields["amount"], currency)
         expense_id = str(uuid.uuid4())
         self.log.append("expense.created", expense_id, actor.user_id, {
             "currency": currency, "vendor": vendor.strip(), "date": on, "category_id": category_id,
             "description": description, "receipt_sha256": receipt_sha256, "ocr_result": ocr_result,
-            "department": department, "project_id": project_id, "mileage": mileage, **fields}, now)
+            "department": department, "project_id": project_id, "mileage": mileage, "trip_id": trip_id or None,
+            **fields}, now)
         return self.get(expense_id)
 
     def create_mileage(self, actor: Actor, distance, on: date, origin: str, destination: str, *, round_trip: bool = False,
@@ -517,10 +599,16 @@ class ExpenseService:
         pol.check_can_submit(actor.user_id, exp["owner"])
         states.check_transition(exp["status"], "submit")  # only drafts are editable
         allowed = {"vendor", "date", "category_id", "description", "receipt_sha256", "ocr_result", "department",
-                   "project_id"}
+                   "project_id", "trip_id"}
         payload = {k: v for k, v in changes.items() if k in allowed}
         if "category_id" in payload:
             self._check_category(payload["category_id"])
+        if "trip_id" in payload:
+            payload["trip_id"] = payload["trip_id"] or None  # an empty value takes the expense off its trip
+        if {"trip_id", "date"} & set(payload):  # a new trip, or a new date for an expense that is on one
+            when = payload.get("date", exp["date"])
+            when = when if isinstance(when, date) else date.fromisoformat(str(when)[:10])
+            self._check_trip(exp["owner"], payload["trip_id"] if "trip_id" in payload else exp.get("trip_id"), when)
         unknown = set(changes) - allowed - {"amount", "currency", "fx_rate", "splits"}
         if unknown:
             raise ValueError(f"cannot change: {', '.join(sorted(unknown))}")
@@ -544,7 +632,9 @@ class ExpenseService:
         levels = pol.required_levels(exp["base_amount"], self.policy, budget)
         flags = pol.policy_flags(exp["base_amount"], exp.get("category_id"), bool(exp.get("receipt_sha256") or exp.get("mileage")),
                                  self._effective_policy(), budget)
-        duplicates = find_duplicates(exp, list(self.all().values()), exclude_id=expense_id)
+        everything = list(self.all().values())
+        flags += self._trip_flags(exp, everything)
+        duplicates = find_duplicates(exp, everything, exclude_id=expense_id)
         flags += [f"possible duplicate of {m.expense_id[:8]}: {m.reason}" for m in duplicates]
         self.log.append("expense.submitted", expense_id, actor.user_id,
                         {"levels": levels, "flags": flags, "base_amount": exp["base_amount"],
