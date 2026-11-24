@@ -8,6 +8,7 @@ import { ActivityPage } from "./components/ActivityPage";
 import { CaptureView } from "./components/CaptureView";
 import { CategoriesPage } from "./components/CategoriesPage";
 import { ChangePasswordForm } from "./components/ChangePasswordForm";
+import { AccessTokensPanel } from "./components/AccessTokensPanel";
 import { TwoFactorPanel } from "./components/TwoFactorPanel";
 import { DelegationsPage } from "./components/DelegationsPage";
 import { ExpenseDetail } from "./components/ExpenseDetail";
@@ -176,6 +177,7 @@ export default function App({ session }: { session?: Session }) {
           <>
             <ChangePasswordForm user={session.user} onChanged={session.onChanged} />
             <TwoFactorPanel user={session.user} onChanged={session.onChanged} />
+            <AccessTokensPanel />
           </>
         ) : route.page === "users" && session && isAdmin(session.user) ? (
           <UsersPage identity={identity} me={session.user.user_id} />

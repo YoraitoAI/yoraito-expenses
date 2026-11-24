@@ -461,9 +461,23 @@ hashes. Turning it off, or making new recovery codes, needs the password and a c
 `yoraito-expenses user mfa-reset NAME`; the person is signed out and sets it up again. *Changing or losing the install key makes every
 stored secret unreadable*, so everyone with two-factor on must be reset, and everyone is signed out: keep the key.
 
-**Not here yet.** A QR code at setup (the key and the link are shown; a QR is a small follow-up), personal access tokens (so the AI
-client can sign in as a person; until then use the default mode for it), email password reset, and a team structure (so a manager sees
-only their reports). Failure counters live in memory, so a restart clears them.
+**Access tokens.** A program (an AI client, a script) can act as you without your password. On your **account page**, create a
+token: a name, what it may do, and how long it lasts (90 days by default, 365 at most). It is shown once and only its hash is kept.
+
+| Scope | What it can do |
+|---|---|
+| **Read only** | Look at what you can see. Nothing else. |
+| **Read and propose** | Look, and record a *proposal* (`POST /api/proposals`), which does nothing until you approve it. The one an AI client needs. |
+| **Full access** | Anything you can do on the web, except what is below. Not offered if your role requires two-factor sign-in, because a token would sidestep it. |
+
+Whatever the scope, **a token can never** create or revoke tokens, change a password, touch two-factor sign-in, or manage accounts, so a
+stolen token cannot make itself permanent or lock you out. It always acts as your account *as it is now*: disable the account or change
+its roles and the token follows at once, and it sees only what you see. Changing your password, an administrator resetting it or your
+two-factor, or disabling the account ends **all** your tokens. Send it as `Authorization: Bearer yxp_...`. At most ten are live per
+person, and each shows when it was last used, so a forgotten one is easy to spot.
+
+**Not here yet.** A QR code at setup (the key and the link are shown; a QR is a small follow-up), email password reset, and a team
+structure (so a manager sees only their reports). Failure counters live in memory, so a restart clears them.
 
 ### Connect an AI client (MCP)
 
@@ -476,6 +490,16 @@ yoraito-expenses serve                      # the daemon must be running
 { "mcpServers": { "yoraito-expenses": {
     "command": "yoraito-expenses-mcp",
     "env": { "YORAITO_MCP_USER": "alice" } } } }
+```
+
+With per-user sign-in on (`YORAITO_EXPENSES_AUTH=users`) the install key opens nothing, so use an access token instead: create a
+**Read and propose** token on your account page and give it to the client as `YORAITO_EXPENSES_TOKEN` (no `YORAITO_MCP_USER` needed).
+The client then acts as you, sees only what you see, and the daemon itself refuses anything beyond reading and proposing.
+
+```json
+{ "mcpServers": { "yoraito-expenses": {
+    "command": "yoraito-expenses-mcp",
+    "env": { "YORAITO_EXPENSES_TOKEN": "yxp_..." } } } }
 ```
 
 The AI can read expenses, budgets, spend totals and category suggestions, and can *propose* a new draft expense or a

@@ -253,6 +253,9 @@ class UserStore:
         self._mfa_required = frozenset(r.strip().lower() for r in mfa_required_roles if r.strip())
         self._mfa_issuer = mfa_issuer
         self._challenges: OrderedDict[str, dict] = OrderedDict()
+        from .tokens import TokenStore  # here, not at the top: tokens.py uses this module's file helpers
+
+        self.tokens = TokenStore(Path(directory) / "tokens.json", self._token_digest, clock, lambda *a: self._audit(*a))
 
     # ── files ───────────────────────────────────────────────────────────────────────────────────────────────────
     def _read_users(self) -> dict:
@@ -674,6 +677,32 @@ class UserStore:
     def _digest(self, token: str) -> str:
         return hmac.new(self._pepper(), token.encode("utf-8"), hashlib.sha256).hexdigest()
 
+    def _token_digest(self, token: str) -> str:
+        # its own domain: a session token can never be mistaken for an access token, nor the reverse
+        return hmac.new(self._pepper(), b"access-token:" + token.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    # ── personal access tokens (see tokens.py) ──
+    def create_token(self, user_id: str, name: str, scope: str, days: int | None = None) -> tuple[str, dict]:
+        """A new access token for the account. ``full`` is refused to an account whose roles require two-factor sign-in."""
+        user = self.get(user_id)
+        if user is None or user.disabled:
+            raise AuthError("no_such_user", "No such account.")
+        if scope == "full" and user.mfa_required:
+            raise AuthError("bad_token", "Your role requires two-factor sign-in, and a full-access token would sidestep it. "
+                            "Use a read or propose token.")
+        return self.tokens.create(user_id, name, scope, days)
+
+    def resolve_token(self, secret: str | None) -> tuple[User, dict] | None:
+        """The account and token for a bearer secret, or None. The account is read as it is now: disabled means refused."""
+        rec = self.tokens.resolve(secret)
+        if rec is None:
+            return None
+        with self._lock:
+            row = self._read_users()["users"].get(rec["user"])
+            if row is None or row.get("disabled"):
+                return None
+            return self._user(rec["user"], row), rec
+
     def open_session(self, user_id: str, method: str = "password") -> str:
         """A new session for the account, always with a fresh token. Returns the token (shown once; only its hash is kept)."""
         token = secrets.token_urlsafe(32)
@@ -734,4 +763,6 @@ class UserStore:
                 del sessions[digest]
             if gone:
                 self._flush_sessions()
-            return len(gone)
+        # a changed or reset password, a disabled account or a reset second factor also ends every access token: the usual reason
+        # is that something may have leaked, and a token must not outlive the credential it was issued under
+        return len(gone) + self.tokens.revoke_all(user_id, "system")
