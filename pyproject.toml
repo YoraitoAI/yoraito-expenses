@@ -15,9 +15,13 @@ dependencies = [
 [project.optional-dependencies]
 # Receipt OCR. Tesseract itself is a system binary; RapidOCR's models ship inside its wheel, so it runs offline.
 ocr = ["pillow>=10", "rapidocr>=3", "onnxruntime>=1.18", "numpy>=1.26", "pypdfium2>=4"]
+# Printable PDF report with receipt images (ReportLab; Pillow comes with the ocr extra).
+pdf = ["reportlab>=4", "pillow>=10", "pypdfium2>=4"]
 # Excel export (the CSV export needs nothing extra).
 excel = ["openpyxl>=3.1"]
-dev = ["pytest>=8", "httpx>=0.27", "openpyxl>=3.1"]
+# AI help reading receipts (off unless YORAITO_EXPENSES_AI is set): the HTTP client for the model server.
+ai = ["httpx>=0.27"]
+dev = ["pytest>=8", "httpx>=0.27", "openpyxl>=3.1", "reportlab>=4", "pillow>=10", "pypdfium2>=4"]
 
 [project.scripts]
 yoraito-expenses = "yoraito_expenses.cli:main"

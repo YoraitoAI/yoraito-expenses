@@ -106,3 +106,54 @@ export function toPayload(form: FormValues, baseCurrency: string, receiptSha256:
 export function edited(field: Field, current: string, suggested: FormValues): boolean {
   return current.trim() !== suggested[field].trim();
 }
+
+// ── AI help ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface AssistResult {
+  suggestion: Scan["suggestion"];
+  category_suggestion: CategorySuggestion | null;
+  dropped: string[];
+}
+
+/**
+ * Fold the AI model's reading into the scan, with OCR keeping the last word on what it already read.
+ *
+ * - A field OCR left empty takes the model's value (low confidence, noted as machine-made).
+ * - A field OCR did read keeps OCR's value and confidence. If the model read something different, that is added as an
+ *   alternative and the field's note says so, so a person sees the disagreement and picks.
+ *
+ * A model can be talked into a wrong answer by text printed on a receipt, so it is never allowed to replace what OCR
+ * read, only to fill gaps and offer a second opinion. Returns the scan unchanged when there is no assist result.
+ */
+export function mergeAssist(scan: Scan | null, assist: AssistResult | null): Scan | null {
+  if (!assist) return scan;
+  const suggestion: Scan["suggestion"] = { ...(scan?.suggestion ?? {}) };
+  for (const [field, ai] of Object.entries(assist.suggestion) as [keyof Scan["suggestion"], Decision][]) {
+    if (!ai || ai.value === null || ai.value === undefined) continue;
+    const ocr = suggestion[field];
+    if (!ocr || ocr.value === null || ocr.value === undefined) {
+      suggestion[field] = { ...ai, alternatives: [] };
+    } else if (String(ocr.value).trim().toLowerCase() !== String(ai.value).trim().toLowerCase()) {
+      const already = (ocr.alternatives ?? []).map(String);
+      suggestion[field] = {
+        ...ocr,
+        alternatives: already.includes(String(ai.value)) ? already : [...already, String(ai.value)],
+        note: `${ocr.note ? `${ocr.note} ` : ""}The AI model read "${ai.value}" instead. Check the receipt.`,
+      };
+    }
+  }
+  return { ...(scan ?? { suggestion: {} }), suggestion };
+}
+
+/** The category to suggest: the daemon's own (rules, history) if it has one, else the model's. */
+export function pickCategory(own: CategorySuggestion | null | undefined, assist: AssistResult | null): CategorySuggestion | null {
+  return own ?? assist?.category_suggestion ?? null;
+}
+
+/** What to tell the person before they send a receipt to a model, so cloud use is never a surprise. */
+export function assistWarning(ai: { mode: string; model: string; local: boolean } | null): string | null {
+  if (!ai) return null;
+  return ai.local
+    ? `The AI model (${ai.model}) runs on this computer. The receipt text does not leave it.`
+    : `This sends the receipt's text (never the image; card numbers and keys are removed first) to a cloud provider, the AI model ${ai.model}, which your company chose.`;
+}

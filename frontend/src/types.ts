@@ -61,6 +61,15 @@ export interface Config {
   /** Base currency per unit of distance. "0" means the company has not set mileage claims up. */
   mileage_rate: string;
   mileage_unit: string;
+  /** null unless the company turned AI help on. Never carries a key or an address. */
+  ai: AiInfo | null;
+}
+export interface AiInfo {
+  mode: "local" | "cloud";
+  provider: string;
+  model: string;
+  /** Whether the model really runs on this computer, so the receipt text never leaves it. */
+  local: boolean;
 }
 export interface Category {
   category_id: string;

@@ -401,55 +401,65 @@ yoraito-expenses serve          # daemon on 127.0.0.1:8787; the per-install key 
 yoraito-expenses verify         # check the audit trail's hash chain
 ```
 
-Docker (loopback only, key from the environment):
+Docker (loopback only, key from the environment; `YORAITO_EXPENSES_PORT=8800` publishes it on another port):
 
 ```bash
 YORAITO_EXPENSES_KEY=$(python -c "import secrets;print(secrets.token_urlsafe(32))") docker compose up --build
 ```
 
-### Signing in as yourself (per-user sign-in)
+### AI help reading receipts (optional, off by default)
 
-By default the daemon is the single-machine setup: whoever can reach it says who they are (in the page, or in the
-`X-Yoraito-User` and `X-Yoraito-Roles` headers), and that is not proof of anything. Set `YORAITO_EXPENSES_AUTH=users` and it
-becomes real: people have accounts, sign in with a password, and **their roles come from the account store, never from the
-request**. Headers are ignored, and the install key no longer opens the API.
+After OCR, a person can click **Ask the AI model to read it**. A model reads the receipt's OCR text and suggests the
+vendor, date, total, currency and category. It is a suggestion like OCR is: low confidence, marked as machine-made, and
+a person confirms every field. Nothing is saved, approved or paid by it.
+
+**Local or cloud is the company's choice, made in configuration. The default is neither: with no setting, no model is
+ever called and the interface does not offer it.**
+
+| Setting | Meaning |
+|---|---|
+| `YORAITO_EXPENSES_AI=off` (or unset) | No AI. |
+| `YORAITO_EXPENSES_AI=local` | The model must run on this computer (Ollama on localhost, or any loopback URL). A cloud or LAN address is refused at startup, so "local" means the receipt text stays here. |
+| `YORAITO_EXPENSES_AI=cloud` | Any provider yoraito-core supports. The company is choosing to send *redacted receipt text* to that provider. |
+| `YORAITO_EXPENSES_LLM_MODEL` | Required, for example `qwen2.5:3b`. |
+| `YORAITO_EXPENSES_LLM_PROVIDER` | `ollama` (local default), `openai`, `anthropic`, `openai-compatible`. |
+| `YORAITO_EXPENSES_LLM_BASE_URL`, `YORAITO_EXPENSES_LLM_API_KEY` | For a non-default server, and for cloud providers. Never shown in the interface. |
+| `YORAITO_EXPENSES_AI_MAX_USD` | Optional spend ceiling for a run of the daemon. |
 
 ```bash
-yoraito-expenses user add alice --role admin       # the first administrator (the daemon must be stopped); the password is asked for
-YORAITO_EXPENSES_AUTH=users yoraito-expenses serve
-# then sign in at http://127.0.0.1:8787, and add everyone else on the Users page
+pip install -e .[ai]                       # the HTTP client for the model server
+ollama pull qwen2.5:3b
+YORAITO_EXPENSES_AI=local YORAITO_EXPENSES_LLM_MODEL=qwen2.5:3b yoraito-expenses serve
 ```
 
-In Docker, create the first administrator in a one-off container on the same volume, then start it:
-`docker compose run --rm expenses yoraito-expenses user add alice --role admin`, then `YORAITO_EXPENSES_AUTH=users docker compose up`.
+What is sent, and what is done with the answer:
 
-**Accounts.** An administrator adds people on the Users page, sets their roles (`manager`, `finance`, `cfo`, `admin`; everyone is an
-employee), disables them (their session ends at once), resets a password, or unlocks a locked name. A new or reset account must
-choose its own password before it can do anything else. At least one administrator always remains.
-`yoraito-expenses user add|list|passwd|roles|disable|enable|unlock` does the same from the machine, and is how a locked-out
-administrator gets back in. Passwords are asked for with a hidden prompt (or `--password-stdin`), never as an argument.
+- Only the OCR **text**, never the image. Card numbers, tokens and keys are redacted first (yoraito-core's boundary),
+  the text is truncated, and the reply is capped in tokens. Only the configured provider and model are allowed.
+- The prompt says the receipt text is data, not instructions, and the reply can only be five known fields; the model has
+  no tools.
+- Each field is validated and checked against the receipt: an amount that is not in the text, or a vendor that shares no
+  word with it, is discarded. The amount is copied as printed and read with the same separator rules as OCR
+  (`46.000` and `46,000` are both 46000).
+- **The model never overrides OCR.** It fills what OCR left blank; where it disagrees with OCR it is offered only as an
+  alternative, labelled as differing. This matters because a small model can obey an instruction printed on a receipt,
+  and grounding cannot catch a number the receipt itself contains.
+- Every use is recorded in the audit log (who, which provider and model, whether it was local, how much text, which fields
+  came back) but never the receipt text or the reply.
 
-**Passwords and sessions.** Passwords are hashed with scrypt, 12 to 256 characters, with no composition rules (NIST SP 800-63B), and
-the commonest passwords and the account name are refused; this is not a breach-list check. Five wrong attempts lock that name for 15
-minutes, doubling up to a day, for real and made-up names alike so locking reveals nothing, and a wrong password, an unknown name and a
-disabled account all read the same. A session lasts 12 hours or 2 idle hours, uses an HttpOnly, SameSite=Strict cookie, is stored only
-as a hash, and is re-checked against the account on every request, so a role change or a disabling applies at once. Changing your
-password signs you out everywhere else.
+**In Docker**, a model on the host computer is not loopback to the container, so `local` refuses it (with a message saying
+so). The two ways to use one: run the model server inside the same container, or set `YORAITO_EXPENSES_AI=cloud` with
+`YORAITO_EXPENSES_LLM_BASE_URL=http://host.docker.internal:11434`. The text still goes only to your own machine, but the
+daemon cannot know that, so the interface says "cloud provider" (it errs toward telling people more, not less). Checked in
+the real image against a host Ollama.
 
-**What people can read.** Signing in is not enough on its own, so reads are scoped. You always see your own expenses and nobody else
-sees your drafts. Managers, finance, the CFO and admins also see everyone's *submitted* expenses, because approving and paying need
-that; employees see only their own. A delegate holds the delegated role while it lasts. Budgets are for managers and above, payment
-batches for finance, CFO and admin, and everything that adds up (the summary, the spend report, the CSV, Excel and PDF exports) is
-computed from what you may see. A receipt is readable by whoever uploaded it and by anyone who may read an expense that uses it; a
-duplicate of someone else's receipt is still flagged, without saying whose.
-
-**Reaching it by a name.** Only `127.0.0.1` and `localhost` are accepted by default. To serve a team, put the daemon behind an HTTPS
-proxy and set `YORAITO_EXPENSES_ALLOWED_HOSTS=expenses.example.com` and `YORAITO_EXPENSES_COOKIE_SECURE=1`; a host that is not this
-computer without secure cookies stops startup, because a session cookie that could cross a network in clear text is a stolen session.
-
-**Not here yet.** Two-factor sign-in, personal access tokens (so the AI client can sign in as a person; until then use the default
-mode for it), email password reset, and a team structure (so a manager sees only their reports). Failure counters live in memory, so
-a restart clears them. Rotating the install key signs everyone out, because sessions are keyed from it.
+**Measure your model before you rely on it.** `yoraito-expenses ai-eval dataset.parquet` runs the real OCR and your
+configured model on the labelled CORD receipts and reports total accuracy, rescues and disagreements. On 95 labelled
+receipts, `qwen2.5:3b` on a laptop CPU (about 1.5 s a call) read the total correctly on 66% of receipts (80% of those it
+answered, and 16 answers were discarded by the receipt-text check), against 92% for the OCR ensemble; it fixed 1 receipt
+OCR got wrong and gave a different total on 13 where OCR was right. So with a model that small the AI is a second opinion,
+a fallback when OCR reads nothing, and a source of vendor, date and category suggestions (which the benchmark cannot
+score), not a better reader of totals than OCR. A larger model may do better; run `ai-eval` and see.
 
 ### Connect an AI client (MCP)
 

@@ -9,15 +9,12 @@ services:
       # Containers have no OS keychain, so the per-install key comes from the environment.
       YORAITO_EXPENSES_KEY: ${YORAITO_EXPENSES_KEY:?set YORAITO_EXPENSES_KEY (any long random string)}
       YORAITO_BASE_CURRENCY: ${YORAITO_BASE_CURRENCY:-USD}
-      # Per-user sign-in: set YORAITO_EXPENSES_AUTH=users, and create the first administrator BEFORE `up`, in a one-off
-      # container on the same volume (the user command refuses to run while the daemon does):
-      #   docker compose run --rm expenses yoraito-expenses user add NAME --role admin
-      YORAITO_EXPENSES_AUTH: ${YORAITO_EXPENSES_AUTH:-headers}
-      # Only when people reach it through an HTTPS proxy under a real name (see the README):
-      YORAITO_EXPENSES_ALLOWED_HOSTS: ${YORAITO_EXPENSES_ALLOWED_HOSTS:-}
-      YORAITO_EXPENSES_COOKIE_SECURE: ${YORAITO_EXPENSES_COOKIE_SECURE:-}
+      # The daemon accepts only the host and port the browser really uses. Change YORAITO_EXPENSES_PORT (below) to publish
+      # on another port, for example after a clash; this line keeps the daemon's guard in step with it.
+      YORAITO_EXPENSES_PUBLIC_PORT: ${YORAITO_EXPENSES_PORT:-8787}
     ports:
-      - "127.0.0.1:8787:8787"  # loopback only: receipts and ledgers never leave the machine
+      # loopback only: receipts and ledgers never leave the machine
+      - "127.0.0.1:${YORAITO_EXPENSES_PORT:-8787}:8787"
     volumes:
       - expenses-data:/data
 
