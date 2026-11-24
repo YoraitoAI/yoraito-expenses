@@ -72,6 +72,8 @@ export interface UploadResult {
   already_stored: boolean;
   scan_status: string;
   duplicates: Duplicate[];
+  /** Signed-in installs: duplicates on expenses this person may not read. Counted, never named. */
+  hidden_duplicates?: number;
 }
 
 export interface Summary {

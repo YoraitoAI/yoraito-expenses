@@ -1,0 +1,80 @@
+import { useCallback, useEffect, useState } from "react";
+import App from "../App";
+import { type SessionUser, getMe, getMode, logout, SIGNED_OUT_EVENT } from "../auth";
+import { btn, notice } from "../ui/styles";
+import { ChangePasswordForm } from "./ChangePasswordForm";
+import { LoginPage } from "./LoginPage";
+
+type State =
+  | { kind: "loading" }
+  | { kind: "headers" } // the single-machine setup: identity is typed in the app, exactly as before
+  | { kind: "out" }
+  | { kind: "in"; user: SessionUser }
+  | { kind: "error"; message: string };
+
+/**
+ * Decides what to show. With per-user sign-in off it is the app, unchanged. With it on, nothing but the sign-in page is
+ * shown until someone has signed in, a new or reset account must choose its own password first, and a session that ends
+ * (idle, expired, or the account was disabled) sends the person back to sign in instead of leaving them on a page that fails.
+ */
+export function AuthGate() {
+  const [state, setState] = useState<State>({ kind: "loading" });
+
+  const check = useCallback(async () => {
+    try {
+      if ((await getMode()) === "headers") return setState({ kind: "headers" });
+      const user = await getMe();
+      setState(user ? { kind: "in", user } : { kind: "out" });
+    } catch (e) {
+      setState({ kind: "error", message: (e as Error).message });
+    }
+  }, []);
+  useEffect(() => {
+    void check();
+  }, [check]);
+
+  useEffect(() => {
+    const onSignedOut = () => void check();
+    window.addEventListener(SIGNED_OUT_EVENT, onSignedOut);
+    return () => window.removeEventListener(SIGNED_OUT_EVENT, onSignedOut);
+  }, [check]);
+
+  const signOut = async () => {
+    await logout().catch(() => undefined);
+    window.location.hash = "#/";
+    setState({ kind: "out" });
+  };
+
+  switch (state.kind) {
+    case "loading":
+      return <p className="p-8 text-sm text-muted">Loading…</p>;
+    case "headers":
+      return <App />;
+    case "error":
+      return (
+        <main className="mx-auto max-w-sm px-4 py-16">
+          <p role="alert" className={notice.error}>
+            {state.message}
+          </p>
+          <button className={`${btn} mt-4`} onClick={() => void check()}>
+            Try again
+          </button>
+        </main>
+      );
+    case "out":
+      return (
+        <LoginPage
+          onSignedIn={(user) => {
+            window.location.hash = "#/";
+            setState({ kind: "in", user });
+          }}
+        />
+      );
+    case "in":
+      return state.user.must_change_password ? (
+        <ChangePasswordForm forced user={state.user} onChanged={(user) => setState({ kind: "in", user })} onSignOut={() => void signOut()} />
+      ) : (
+        <App session={{ user: state.user, signOut: () => void signOut(), onChanged: (user) => setState({ kind: "in", user }) }} />
+      );
+  }
+}

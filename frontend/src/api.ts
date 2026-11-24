@@ -25,6 +25,14 @@ export function requestHeaders(identity: Identity, body?: BodyInit | null): Reco
   };
 }
 
+/** Tell the app that this call came back unauthenticated, or that the account must change its password first, so it can
+ * drop back to the sign-in page (or the forced change). The app only acts on it when per-user sign-in is on. */
+function announceAuth(status: number, body: { code?: unknown } | null): void {
+  if (status === 401 || (status === 403 && body?.code === "password_change_required")) {
+    window.dispatchEvent(new Event("yoraito:signed-out"));
+  }
+}
+
 export async function api<T>(path: string, identity: Identity, init: RequestInit = {}): Promise<T> {
   const response = await fetch(path, {
     ...init,
@@ -38,6 +46,7 @@ export async function api<T>(path: string, identity: Identity, init: RequestInit
     } catch {
       /* not JSON */
     }
+    announceAuth(response.status, body);
     throw new ApiError(response.status, describeError(response.status, body, response.statusText || "Request failed"));
   }
   return response.json() as Promise<T>;
@@ -53,6 +62,7 @@ export async function download(path: string, identity: Identity, filename: strin
     } catch {
       /* not JSON */
     }
+    announceAuth(response.status, body);
     throw new ApiError(response.status, describeError(response.status, body, response.statusText || "Download failed"));
   }
   const url = URL.createObjectURL(await response.blob());

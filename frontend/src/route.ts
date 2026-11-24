@@ -1,5 +1,5 @@
 /** `#/expenses/<id>` is a detail page, anything else is the list. Hash routing needs no server-side fallback. */
-export type Route = { page: "list" } | { page: "new" } | { page: "queue" } | { page: "budgets" } | { page: "reports" } | { page: "categories" } | { page: "proposals" } | { page: "reimbursements" } | { page: "mileage" } | { page: "delegation" } | { page: "activity" } | { page: "expense"; id: string };
+export type Route = { page: "list" } | { page: "new" } | { page: "queue" } | { page: "budgets" } | { page: "reports" } | { page: "categories" } | { page: "proposals" } | { page: "reimbursements" } | { page: "mileage" } | { page: "delegation" } | { page: "activity" } | { page: "account" } | { page: "users" } | { page: "expense"; id: string };
 
 export function parseRoute(hash: string): Route {
   if (/^#\/new\/?$/.test(hash)) return { page: "new" };
@@ -12,6 +12,8 @@ export function parseRoute(hash: string): Route {
   if (/^#\/mileage\/?$/.test(hash)) return { page: "mileage" };
   if (/^#\/delegation\/?$/.test(hash)) return { page: "delegation" };
   if (/^#\/activity\/?$/.test(hash)) return { page: "activity" };
+  if (/^#\/account\/?$/.test(hash)) return { page: "account" };
+  if (/^#\/users\/?$/.test(hash)) return { page: "users" };
   const m = /^#\/expenses\/([^/?#]+)/.exec(hash);
   if (!m) return { page: "list" };
   try {

@@ -33,6 +33,17 @@ describe("activity route", () => {
   });
 });
 
+describe("account routes", () => {
+  it("opens the account and users pages", () => {
+    expect(parseRoute("#/account")).toEqual({ page: "account" });
+    expect(parseRoute("#/account/")).toEqual({ page: "account" });
+    expect(parseRoute("#/users")).toEqual({ page: "users" });
+    expect(parseRoute("#/users/")).toEqual({ page: "users" });
+    expect(parseRoute("#/accounts")).toEqual({ page: "list" });
+    expect(parseRoute("#/user")).toEqual({ page: "list" });
+  });
+});
+
 describe("parseRoute", () => {
   it("shows the list by default", () => {
     for (const hash of ["", "#", "#/", "#/other", "#/expenses", "#/expenses/"]) expect(parseRoute(hash)).toEqual({ page: "list" });

@@ -135,6 +135,12 @@ export function CaptureView({ identity }: { identity: Identity }) {
         </div>
       )}
 
+      {upload && (upload.hidden_duplicates ?? 0) > 0 && (
+        <div className={`mb-4 ${notice.warn}`}>
+          This exact receipt is already attached to {upload.hidden_duplicates === 1 ? "another person's expense" : `${upload.hidden_duplicates} other people's expenses`}. Do not
+          claim it twice; if it is yours, tell finance.
+        </div>
+      )}
       {upload && upload.duplicates.length > 0 && (
         <div className={`mb-4 ${notice.warn}`}>
           This exact receipt is already attached to{" "}

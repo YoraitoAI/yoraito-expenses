@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { type ActivityFeed, loadSeen, unreadCount } from "./activity";
+import { canOpen } from "./access";
+import { type SessionUser, isAdmin, toIdentity } from "./auth";
 import { BudgetsPage } from "./components/BudgetsPage";
 import { ActivityPage } from "./components/ActivityPage";
 import { CaptureView } from "./components/CaptureView";
 import { CategoriesPage } from "./components/CategoriesPage";
+import { ChangePasswordForm } from "./components/ChangePasswordForm";
 import { DelegationsPage } from "./components/DelegationsPage";
 import { ExpenseDetail } from "./components/ExpenseDetail";
 import { ExpenseList } from "./components/ExpenseList";
@@ -14,6 +17,8 @@ import { ProposalsPage } from "./components/ProposalsPage";
 import { QueuePage } from "./components/QueuePage";
 import { ReimbursementsPage } from "./components/ReimbursementsPage";
 import { ReportsPage } from "./components/ReportsPage";
+import { SessionMenu } from "./components/SessionMenu";
+import { UsersPage } from "./components/UsersPage";
 import { type Delegation, delegatedTo } from "./delegations";
 import { type Identity, loadIdentity, saveIdentity } from "./identity";
 import { type Proposal, pendingFor } from "./proposals";
@@ -33,8 +38,17 @@ const NAV: { label: string; href: string; pages: Route["page"][] }[] = [
   { label: "Categories", href: "#/categories", pages: ["categories"] },
 ];
 
-export default function App() {
-  const [identity, setIdentity] = useState<Identity>(() => loadIdentity());
+/** Present when per-user sign-in is on: who is signed in, and how to sign out or update them after a password change. */
+export interface Session {
+  user: SessionUser;
+  signOut: () => void;
+  onChanged: (user: SessionUser) => void;
+}
+
+export default function App({ session }: { session?: Session }) {
+  const [typed, setIdentity] = useState<Identity>(() => loadIdentity());
+  // Signed in: the account says who this is and what it may do. Otherwise (single-machine setup) it is what was typed.
+  const identity = useMemo<Identity>(() => (session ? toIdentity(session.user) : typed), [session, typed]);
   const [hash, setHash] = useState(window.location.hash);
   const [config, setConfig] = useState<Config | null>(null);
 
@@ -85,6 +99,10 @@ export default function App() {
     saveIdentity(next);
   };
   const route = parseRoute(hash);
+  // Signed in, only offer the pages this person's roles can use (the daemon enforces it either way); admins also get Users.
+  const roles = session ? session.user.roles : identity.roles;
+  const offered = session ? NAV.filter((item) => canOpen(item.href, roles)) : NAV;
+  const nav = session && isAdmin(session.user) ? [...offered, { label: "Users", href: "#/users", pages: ["users"] as Route["page"][] }] : offered;
 
   return (
     <div className="min-h-screen">
@@ -95,7 +113,7 @@ export default function App() {
             Expenses
           </a>
           <nav aria-label="Main" className="flex flex-wrap gap-1 text-sm">
-            {NAV.map((item) => {
+            {nav.map((item) => {
               const on = item.pages.includes(route.page);
               return (
                 <a
@@ -124,12 +142,14 @@ export default function App() {
           <a href="#/new" className={btnPrimary}>
             New expense
           </a>
-          <IdentityMenu identity={identity} onChange={update} />
+          {session ? <SessionMenu user={session.user} onSignOut={session.signOut} /> : <IdentityMenu identity={identity} onChange={update} />}
         </div>
       </header>
-      <p className="border-b border-rule bg-ground px-4 py-1.5 text-center text-xs text-muted">
-        Single-machine setup: the user and roles are chosen in this browser, not signed in. Only someone at this computer can reach it.
-      </p>
+      {!session && (
+        <p className="border-b border-rule bg-ground px-4 py-1.5 text-center text-xs text-muted">
+          Single-machine setup: the user and roles are chosen in this browser, not signed in. Only someone at this computer can reach it.
+        </p>
+      )}
       <main className="mx-auto max-w-6xl px-4 py-8">
         {route.page === "new" ? (
           <CaptureView identity={acting} />
@@ -151,6 +171,10 @@ export default function App() {
           <ReportsPage identity={acting} currency={currency} />
         ) : route.page === "categories" ? (
           <CategoriesPage identity={acting} currency={currency} />
+        ) : route.page === "account" && session ? (
+          <ChangePasswordForm user={session.user} onChanged={session.onChanged} />
+        ) : route.page === "users" && session && isAdmin(session.user) ? (
+          <UsersPage identity={identity} me={session.user.user_id} />
         ) : route.page === "expense" ? (
           <ExpenseDetail id={route.id} identity={acting} segregation={segregation} />
         ) : (
