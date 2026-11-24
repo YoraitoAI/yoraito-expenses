@@ -533,6 +533,59 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
             return jsonable(svc.cancel_trip(actor, trip_id))
         raise HTTPException(404, f"unknown action {action!r}")
 
+    @app.get("/api/cards/lines")
+    def card_lines(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Card charges and what is left to do about each. Cardholders see their own; finance sees everyone's."""
+        return card_view(_viewer(x_yoraito_user, x_yoraito_roles))
+
+    @app.post("/api/cards/import")
+    async def import_card_statement(file: UploadFile = File(...), cardholder: str = Form(""), card_label: str = Form(""),
+                                    date_order: str = Form(""), charges: str = Form(""),
+                                    x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Finance imports a CSV or OFX statement for one cardholder. Charges already imported are skipped."""
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
+        data = await file.read(cards.MAX_BYTES + 1)
+        return svc.import_statement(actor, cardholder, data, card_label=card_label, filename=file.filename or "",
+                                    dayfirst={"day": True, "month": False}.get(date_order),
+                                    charges_negative={"negative": True, "positive": False}.get(charges))
+
+    def _line_visible(line_id: str, user: str | None, roles: str | None) -> None:
+        viewer = _viewer(user, roles)
+        found = svc.card_lines().get(line_id)
+        if found is None or (viewer is not None and not visibility.sees_payments(roles_of(viewer))
+                             and found["cardholder"] != viewer.user_id):
+            raise NotFound(f"no card line {line_id}")  # someone else's charge looks the same as one that does not exist
+
+    @app.post("/api/cards/lines/{line_id}/match")
+    def match_card_line(line_id: str, body: dict = Body(...), x_yoraito_user: str | None = Header(None),
+                        x_yoraito_roles: str | None = Header(None)):
+        _line_visible(line_id, x_yoraito_user, x_yoraito_roles)
+        viewer = _viewer(x_yoraito_user, x_yoraito_roles)
+        expense_id = str(body.get("expense_id", ""))
+        if viewer is not None and expense_id not in {e["id"] for e in scope(viewer, list(svc.all().values()))}:
+            raise NotFound(f"no expense {expense_id}")
+        svc.match_card_line(_actor(x_yoraito_user, x_yoraito_roles), line_id, expense_id)
+        return card_view(viewer)
+
+    @app.post("/api/cards/lines/{line_id}/unmatch")
+    def unmatch_card_line(line_id: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        _line_visible(line_id, x_yoraito_user, x_yoraito_roles)
+        svc.unmatch_card_line(_actor(x_yoraito_user, x_yoraito_roles), line_id)
+        return card_view(_viewer(x_yoraito_user, x_yoraito_roles))
+
+    @app.post("/api/cards/lines/{line_id}/dismiss")
+    def dismiss_card_line(line_id: str, body: dict = Body(...), x_yoraito_user: str | None = Header(None),
+                          x_yoraito_roles: str | None = Header(None)):
+        _line_visible(line_id, x_yoraito_user, x_yoraito_roles)
+        svc.dismiss_card_line(_actor(x_yoraito_user, x_yoraito_roles), line_id, str(body.get("note", "")))
+        return card_view(_viewer(x_yoraito_user, x_yoraito_roles))
+
+    @app.post("/api/cards/lines/{line_id}/restore")
+    def restore_card_line(line_id: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        _line_visible(line_id, x_yoraito_user, x_yoraito_roles)
+        svc.restore_card_line(_actor(x_yoraito_user, x_yoraito_roles), line_id)
+        return card_view(_viewer(x_yoraito_user, x_yoraito_roles))
+
     @app.get("/api/activity")
     def my_activity(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
         """What happened that concerns the caller, newest first. Derived from the event log; nothing is stored."""
