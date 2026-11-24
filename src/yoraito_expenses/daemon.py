@@ -702,7 +702,6 @@ def run(host: str = "127.0.0.1", port: int = 8787) -> None:
 
     svc = default_service()
     # Only when a webhook is configured; otherwise nothing is sent and no thread runs. A bad setting stops startup here.
-    notifier = notify.from_env(dict(os.environ), data_root() / "notify-state.json")
-    if notifier is not None:
+    for notifier in notify.all_from_env(dict(os.environ), data_root()):
         notifier.start(lambda: (svc.log.read(), svc.all()))
     uvicorn.run(create_app(svc, port=port), host=host, port=port)

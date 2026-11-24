@@ -465,6 +465,22 @@ stored secret unreadable*, so everyone with two-factor on must be reset, and eve
 client can sign in as a person; until then use the default mode for it), email password reset, and a team structure (so a manager sees
 only their reports). Failure counters live in memory, so a restart clears them.
 
+### Notifications (Slack-style webhook, and email)
+
+Off unless configured. Both channels read the audit log and change nothing, deliver each message at least once and in order, and
+start from *now* when first enabled (turning them on does not announce history). **Messages are minimal by default**: who and what
+happened ("alice's expense was approved by bob"), never the vendor, amount or a rejection reason. `YORAITO_NOTIFY_DETAIL=full`
+adds them, for a channel you trust with that.
+
+- **Webhook** (Slack, Teams, anything that takes `{"text": ...}`): `YORAITO_NOTIFY_WEBHOOK=https://...`. The address is checked
+  (https/http only, no credentials, no private or cloud-metadata target, no redirects); `YORAITO_NOTIFY_ALLOW_PRIVATE=1` for a
+  receiver on your own network.
+- **Email over SMTP**: `YORAITO_NOTIFY_SMTP_HOST`, `..._SMTP_FROM`, and `..._EMAILS` (who to write to, as
+  `alice=alice@example.com,bob=bob@example.com`). Optional: `..._SMTP_PORT`, `..._SMTP_USER` + `..._SMTP_PASSWORD`,
+  `..._SMTP_SECURITY` (`starttls` default on 587, `ssl` on 465; `none` only for localhost), and `..._EMAIL_APPROVERS` (names from
+  `EMAILS` who hear when something is *submitted*). The person whose expense it is hears when it is approved, rejected or paid.
+  Recipients are fixed by you: nothing a user types ever becomes an address. A password is never sent unencrypted.
+
 ### Connect an AI client (MCP)
 
 ```bash
