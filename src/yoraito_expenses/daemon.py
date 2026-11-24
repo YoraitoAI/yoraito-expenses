@@ -7,8 +7,11 @@ the per-install key; real per-user sign-in is a later, separate decision.
 
 from __future__ import annotations
 
+import hmac
 import os
+import re
 import tempfile
+from collections.abc import Callable
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
@@ -21,7 +24,7 @@ from yoraito_core.mcp.values import jsonable
 from yoraito_core.secretstore import KeyringSecretStore
 from yoraito_core.storage import SnapshotStore
 
-from . import __version__, activity, evidence, export, notify, receipts, reports, snapshots, webauth
+from . import __version__, activity, auth_web, evidence, export, notify, receipts, reports, snapshots, visibility, webauth
 from .capture import ScanService, review
 from .duplicates import find_duplicates
 from .events import EventLog
@@ -29,12 +32,18 @@ from .paths import data_root, events_path, snapshot_root
 from .policy import Policy, PolicyError, ROLES
 from .service import Actor, ExpenseService, NotFound
 from .states import TransitionError
+from .users import AuthError, UserStore
 
 APP_NAME = "expenses"
 TENANT = os.environ.get("YORAITO_EXPENSES_TENANT", "default")
 
 
 def _actor(user: str | None, roles: str | None) -> Actor:
+    who = auth_web.current_identity.get()
+    if who is auth_web.NOT_SIGNED_IN:  # per-user sign-in is on and nobody is signed in
+        raise HTTPException(401, "Sign in to continue.")
+    if who is not None:  # signed in: the account says who they are and what they may do; the headers are ignored
+        return Actor(who.user_id, frozenset(who.roles))
     if not user:
         raise HTTPException(401, "X-Yoraito-User header is required")
     names = {r.strip() for r in (roles or "employee").split(",") if r.strip()}
@@ -42,6 +51,13 @@ def _actor(user: str | None, roles: str | None) -> Actor:
     if unknown:
         raise HTTPException(400, f"unknown role(s): {', '.join(sorted(unknown))}")
     return Actor(user, frozenset(names))
+
+
+def _viewer(user: str | None, roles: str | None) -> Actor | None:
+    """Who is reading, when people are signed in; None in the single-machine headers mode, where everything stays visible."""
+    if auth_web.current_identity.get() is None:
+        return None
+    return _actor(user, roles)  # 401 if nobody is signed in
 
 
 def _policy_from_env() -> Policy:
@@ -59,6 +75,45 @@ def _policy_from_env() -> Policy:
     return Policy(mileage_rate=rate, mileage_unit=os.environ.get("YORAITO_MILEAGE_UNIT", "km").strip() or "km")
 
 
+def _install_key() -> Callable[[], str]:
+    key = os.environ.get("YORAITO_EXPENSES_KEY")  # containers have no OS keychain
+
+    def install_key() -> str:
+        return key or installkey.load_or_create(KeyringSecretStore(), APP_NAME)
+
+    return install_key
+
+
+def default_user_store(svc: ExpenseService, install_key: Callable[[], str]) -> UserStore:
+    """The account store for this install. Sessions are keyed from the install key, and every account change goes in the
+    audit log (who did what, never a credential)."""
+    def pepper() -> bytes:
+        return hmac.new(install_key().encode("utf-8"), b"yoraito-expenses/session/v1", "sha256").digest()
+
+    return UserStore(data_root(), pepper, audit=lambda kind, subject, actor, payload: svc.log.append(kind, f"user:{subject}", actor, payload))
+
+
+_HOST = re.compile(r"^(\[[0-9a-f:]+\]|[a-z0-9][a-z0-9.-]*)(:\d{1,5})?$")
+_LOOPBACK = {"localhost", "127.0.0.1", "[::1]"}
+
+
+def allowed_hosts(env: dict[str, str]) -> list[str]:
+    """Extra Host values to accept (``YORAITO_EXPENSES_ALLOWED_HOSTS``, comma separated, exactly as the browser sends them).
+
+    Only for per-user sign-in, where people reach the daemon through a reverse proxy under a real name. Each must be a plain
+    host (no wildcards), and any that is not loopback requires ``YORAITO_EXPENSES_COOKIE_SECURE=1``: a session cookie that
+    could travel over plain HTTP across a network is a stolen session waiting to happen.
+    """
+    hosts = [h.strip().lower() for h in (env.get("YORAITO_EXPENSES_ALLOWED_HOSTS") or "").split(",") if h.strip()]
+    for host in hosts:
+        if not _HOST.match(host):
+            raise SystemExit(f"YORAITO_EXPENSES_ALLOWED_HOSTS: {host!r} is not a host name (no wildcards, no scheme, no path)")
+    if any(h.rsplit(":", 1)[0] not in _LOOPBACK for h in hosts) and env.get("YORAITO_EXPENSES_COOKIE_SECURE") != "1":
+        raise SystemExit("YORAITO_EXPENSES_ALLOWED_HOSTS names a host that is not this computer, so sessions would cross a network. "
+                         "Put the daemon behind an HTTPS proxy and set YORAITO_EXPENSES_COOKIE_SECURE=1.")
+    return hosts
+
+
 def default_service() -> ExpenseService:
     """The service over this install's event log, with the policy taken from the environment."""
     return ExpenseService(EventLog(events_path()), _policy_from_env(),
@@ -66,10 +121,40 @@ def default_service() -> ExpenseService:
 
 
 def create_app(service: ExpenseService | None = None, *, port: int | None = None, guard: bool = True,
-               scans: ScanService | None = None) -> FastAPI:
+               scans: ScanService | None = None, users: UserStore | None = None) -> FastAPI:
     svc = service or default_service()
     scans = scans or ScanService()
     app = FastAPI(title="yoraito-expenses", version=__version__)
+    install_key = _install_key()
+    # Per-user sign-in (YORAITO_EXPENSES_AUTH=users): identity and roles come from accounts, not from request headers.
+    mode = (os.environ.get("YORAITO_EXPENSES_AUTH") or "headers").strip().lower()
+    if mode not in ("headers", "users"):
+        raise SystemExit(f"YORAITO_EXPENSES_AUTH must be headers or users, not {mode!r}")
+    if users is None and mode == "users":
+        users = default_user_store(svc, install_key)
+    if users is not None:
+        app.add_middleware(auth_web.IdentityMiddleware, store=users)
+
+    def roles_of(viewer: Actor) -> set[str]:
+        """The roles a reader holds today: their account's, plus any a delegator has handed them."""
+        return set(viewer.roles) | svc.delegated_roles(viewer.user_id)
+
+    def scope(viewer: Actor | None, rows: list[dict]) -> list[dict]:
+        return rows if viewer is None else visibility.visible(viewer.user_id, roles_of(viewer), rows)
+
+    def money_roles(viewer: Actor | None, allowed) -> bool:
+        return viewer is None or bool(allowed(roles_of(viewer)))
+
+    def receipt_readable(viewer: Actor | None, sha: str) -> bool:
+        if viewer is None:
+            return True
+        uploaders = [e["actor"] for e in svc.log.read(sha) if e["type"] == "receipt.uploaded"]
+        return visibility.can_see_receipt(viewer.user_id, roles_of(viewer), sha, uploaders, svc.all().values())
+
+    @app.get("/api/auth/mode")
+    def auth_mode():
+        """How people are identified here. Public, because the sign-in page needs it before anyone is signed in."""
+        return {"mode": "users" if users is not None else "headers"}
 
     @app.exception_handler(PolicyError)
     @app.exception_handler(TransitionError)
@@ -99,23 +184,31 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
                 "max_receipt_bytes": receipts.MAX_BYTES,
                 "segregation_of_duties": svc.policy.segregation_of_duties,
                 "budget_warn_pct": str(svc.policy.budget_warn_pct), "budget_block_pct": str(svc.policy.budget_block_pct),
-                "mileage_rate": str(svc.policy.mileage_rate), "mileage_unit": svc.policy.mileage_unit}
+                "mileage_rate": str(svc.policy.mileage_rate), "mileage_unit": svc.policy.mileage_unit,
+                "auth": "users" if users is not None else "headers"}
 
     @app.get("/api/summary")
-    def summary():
+    def summary(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
         """The headline numbers for the expense list: totals awaiting approval and unpaid, flags, the current budget."""
-        out = reports.overview(list(svc.all().values()), svc.budget_positions(), date.today())
+        viewer = _viewer(x_yoraito_user, x_yoraito_roles)
+        budgets = svc.budget_positions() if money_roles(viewer, visibility.sees_budgets) else []
+        out = reports.overview(scope(viewer, list(svc.all().values())), budgets, date.today())
         out["base_currency"] = out["base_currency"] or svc.base_currency
         return jsonable(out)
 
     @app.get("/api/expenses")
-    def list_expenses(status: str | None = None):
-        rows = [e for e in svc.all().values() if status in (None, e["status"])]
+    def list_expenses(status: str | None = None, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        viewer = _viewer(x_yoraito_user, x_yoraito_roles)
+        rows = [e for e in scope(viewer, list(svc.all().values())) if status in (None, e["status"])]
         return jsonable(sorted(rows, key=lambda e: e["created_at"]))
 
     @app.get("/api/expenses/{expense_id}")
-    def get_expense(expense_id: str):
-        return jsonable(svc.get(expense_id))
+    def get_expense(expense_id: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        viewer = _viewer(x_yoraito_user, x_yoraito_roles)
+        expense = svc.get(expense_id)
+        if viewer is not None and not scope(viewer, [expense]):
+            raise NotFound(f"no expense {expense_id}")  # not "forbidden": whether it exists is not for this person to learn
+        return jsonable(expense)
 
     @app.post("/api/expenses")
     def create_expense(body: dict = Body(...), x_yoraito_user: str | None = Header(None),
@@ -156,16 +249,20 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
 
     @app.get("/api/reports/summary")
     def report_summary(group_by: str = "category_id", start: str | None = None, end: str | None = None,
-                       statuses: str | None = None):
+                       statuses: str | None = None, x_yoraito_user: str | None = Header(None),
+                       x_yoraito_roles: str | None = Header(None)):
         """Exact totals in the base currency. Default: approved, scheduled and paid expenses only."""
+        viewer = _viewer(x_yoraito_user, x_yoraito_roles)
         wanted = tuple(s.strip() for s in statuses.split(",") if s.strip()) if statuses else reports.DEFAULT_STATUSES
         return jsonable(reports.summarize(
-            svc.with_gl_account(list(svc.all().values())), group_by, statuses=wanted,
+            svc.with_gl_account(scope(viewer, list(svc.all().values()))), group_by, statuses=wanted,
             start=date.fromisoformat(start) if start else None, end=date.fromisoformat(end) if end else None))
 
     @app.get("/api/exports/expenses.csv")
-    def export_expenses(status: str | None = None, start: str | None = None, end: str | None = None):
-        """Every expense (or those in the given comma-separated statuses and date range) as a spreadsheet-safe CSV."""
+    def export_expenses(status: str | None = None, start: str | None = None, end: str | None = None,
+                        x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Every expense the reader may see (or those in the given statuses and date range) as a spreadsheet-safe CSV."""
+        viewer = _viewer(x_yoraito_user, x_yoraito_roles)
         try:
             lo = date.fromisoformat(start) if start else None
             hi = date.fromisoformat(end) if end else None
@@ -174,13 +271,15 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         wanted = tuple(s.strip() for s in status.split(",") if s.strip()) if status else None
         names = {c["category_id"]: c.get("name") or c["category_id"] for c in svc.categories().values()}
         # a byte-order mark so Excel opens the file as UTF-8 and keeps accents in vendor names
-        body = "\ufeff" + export.expenses_csv(svc.with_gl_account(list(svc.all().values())), names, statuses=wanted, start=lo, end=hi)
+        body = "\ufeff" + export.expenses_csv(svc.with_gl_account(scope(viewer, list(svc.all().values()))), names, statuses=wanted, start=lo, end=hi)
         return Response(body.encode("utf-8"), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="expenses.csv"'})
 
     @app.get("/api/exports/expenses.xlsx")
-    def export_expenses_xlsx(status: str | None = None, start: str | None = None, end: str | None = None):
-        """The expenses as an Excel workbook (an Expenses sheet and totals by category and GL account)."""
+    def export_expenses_xlsx(status: str | None = None, start: str | None = None, end: str | None = None,
+                             x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """The expenses the reader may see as an Excel workbook (an Expenses sheet and totals by category and GL account)."""
+        viewer = _viewer(x_yoraito_user, x_yoraito_roles)
         try:
             lo = date.fromisoformat(start) if start else None
             hi = date.fromisoformat(end) if end else None
@@ -189,7 +288,7 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         wanted = tuple(s.strip() for s in status.split(",") if s.strip()) if status else None
         names = {c["category_id"]: c.get("name") or c["category_id"] for c in svc.categories().values()}
         try:
-            body = export.expenses_xlsx(svc.with_gl_account(list(svc.all().values())), names, statuses=wanted, start=lo, end=hi)
+            body = export.expenses_xlsx(svc.with_gl_account(scope(viewer, list(svc.all().values()))), names, statuses=wanted, start=lo, end=hi)
         except ImportError as exc:
             raise HTTPException(501, str(exc)) from None
         return Response(body, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -211,7 +310,7 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         except ValueError:
             raise HTTPException(422, "start and end must be dates like 2026-11-30") from None
         wanted = tuple(s.strip() for s in status.split(",") if s.strip()) if status else None
-        rows = export.select(svc.with_gl_account(list(svc.all().values())), statuses=wanted, start=lo, end=hi)
+        rows = export.select(svc.with_gl_account(scope(_viewer(x_yoraito_user, x_yoraito_roles), list(svc.all().values()))), statuses=wanted, start=lo, end=hi)
         intact, broken_at = svc.log.verify()
         names = {c["category_id"]: c.get("name") or c["category_id"] for c in svc.categories().values()}
         # a temporary file, not memory: a year of receipts can be large. It is removed once the response is sent.
@@ -227,9 +326,14 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
                             background=BackgroundTask(os.unlink, tmp.name))
 
     @app.get("/api/delegations")
-    def list_delegations():
-        """Every delegation of approval authority, newest first, with its status today."""
-        return jsonable(svc.delegation_list())
+    def list_delegations(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Delegations of approval authority, newest first, with their status today. Signed in, you see the ones you gave or
+        received, unless you handle money (finance, CFO, admin), who see all of them."""
+        viewer = _viewer(x_yoraito_user, x_yoraito_roles)
+        rows = svc.delegation_list()
+        if viewer is not None and not visibility.sees_payments(roles_of(viewer)):
+            rows = [d for d in rows if viewer.user_id in (d["delegator"], d["delegate"])]
+        return jsonable(rows)
 
     @app.post("/api/delegations")
     def create_delegation(body: dict = Body(...), x_yoraito_user: str | None = Header(None),
@@ -254,8 +358,12 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         return {"items": jsonable(items), "latest_seq": items[0]["seq"] if items else 0}
 
     @app.get("/api/proposals")
-    def list_proposals(status: str | None = None):
-        return jsonable(svc.proposals(status))
+    def list_proposals(status: str | None = None, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        viewer = _viewer(x_yoraito_user, x_yoraito_roles)
+        rows = svc.proposals(status)
+        if viewer is not None and "admin" not in viewer.roles:
+            rows = [r for r in rows if viewer.user_id in (r.get("on_behalf_of"), r.get("proposed_by"))]
+        return jsonable(rows)
 
     @app.post("/api/proposals")
     def propose(body: dict = Body(...), x_yoraito_user: str | None = Header(None),
@@ -325,8 +433,9 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         return {"removed": rule_id}
 
     @app.get("/api/budgets")
-    def list_budgets():
-        return jsonable(svc.budget_positions())
+    def list_budgets(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        viewer = _viewer(x_yoraito_user, x_yoraito_roles)
+        return jsonable(svc.budget_positions() if money_roles(viewer, visibility.sees_budgets) else [])
 
     @app.post("/api/budgets")
     def set_budget(body: dict = Body(...), x_yoraito_user: str | None = Header(None),
@@ -349,17 +458,27 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
     async def upload_receipt(file: UploadFile = File(...), x_yoraito_user: str | None = Header(None),
                              x_yoraito_roles: str | None = Header(None)):
         """Store a receipt and start reading it. Poll ``/scan``; nothing is created until the person confirms."""
-        _actor(x_yoraito_user, x_yoraito_roles)
+        actor = _actor(x_yoraito_user, x_yoraito_roles)
         data = await file.read(receipts.MAX_BYTES + 1)  # never buffer more than the cap
         stored = receipts.store(data)
         status = scans.submit(stored)
-        duplicates = [m.to_dict() for m in find_duplicates({"receipt_sha256": stored.sha256}, list(svc.all().values()))]
-        return {"sha256": stored.sha256, "media_type": stored.media_type, "already_stored": stored.already_stored,
-                "scan_status": status, "duplicates": duplicates}
+        everything = list(svc.all().values())
+        found = [m.to_dict() for m in find_duplicates({"receipt_sha256": stored.sha256}, everything)]
+        reply = {"sha256": stored.sha256, "media_type": stored.media_type, "already_stored": stored.already_stored,
+                 "scan_status": status, "duplicates": found}
+        if auth_web.current_identity.get() is not None:
+            # Signed in: remember who uploaded it (so they can read it before it is on an expense), and tell them of a
+            # duplicate on an expense they cannot read without saying whose it is. A double claim must still be caught.
+            if actor.user_id not in {e["actor"] for e in svc.log.read(stored.sha256) if e["type"] == "receipt.uploaded"}:
+                svc.log.append("receipt.uploaded", stored.sha256, actor.user_id, {})
+            seen = {e["id"] for e in scope(actor, everything)}
+            reply["duplicates"] = [m for m in found if m["expense_id"] in seen]
+            reply["hidden_duplicates"] = len(found) - len(reply["duplicates"])
+        return reply
 
     @app.get("/api/receipts/{sha256}/scan")
-    def receipt_scan(sha256: str):
-        if receipts.find(sha256) is None:
+    def receipt_scan(sha256: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        if receipts.find(sha256) is None or not receipt_readable(_viewer(x_yoraito_user, x_yoraito_roles), sha256):
             raise NotFound(f"no receipt {sha256[:12]}")
         state = scans.status(sha256)
         if state["status"] == "done":  # the vendor OCR read also gets a category suggestion
@@ -368,15 +487,17 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         return state
 
     @app.get("/api/receipts/{sha256}/file")
-    def receipt_file(sha256: str):
+    def receipt_file(sha256: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
         found = receipts.find(sha256)
-        if found is None:
+        if found is None or not receipt_readable(_viewer(x_yoraito_user, x_yoraito_roles), sha256):
             raise NotFound(f"no receipt {sha256[:12]}")
         return FileResponse(found.path, media_type=found.media_type)
 
     @app.get("/api/receipts/{sha256}/preview")
-    def receipt_preview(sha256: str):
+    def receipt_preview(sha256: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
         """A picture of the receipt a browser can show: the image itself, or page 1 of a PDF as a PNG."""
+        if not receipt_readable(_viewer(x_yoraito_user, x_yoraito_roles), sha256):
+            raise NotFound(f"no receipt {sha256[:12]}")
         shown = receipts.preview(sha256)
         if shown is None:
             raise NotFound(f"no receipt {sha256[:12]}")
@@ -403,12 +524,16 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         return jsonable(svc.schedule(actor, body["expense_ids"], body["method"], date.fromisoformat(body["scheduled_date"])))
 
     @app.get("/api/batches")
-    def list_batches():
-        """Reimbursement batches, newest first, with each person's payout and the batch's status."""
-        return jsonable(svc.batches())
+    def list_batches(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Reimbursement batches, newest first, with each person's payout and the batch's status (payment roles only)."""
+        viewer = _viewer(x_yoraito_user, x_yoraito_roles)
+        return jsonable(svc.batches() if money_roles(viewer, visibility.sees_payments) else [])
 
     @app.get("/api/batches/{batch_id}")
-    def get_batch(batch_id: str):
+    def get_batch(batch_id: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        viewer = _viewer(x_yoraito_user, x_yoraito_roles)
+        if not money_roles(viewer, visibility.sees_payments):
+            raise NotFound(f"no batch {batch_id}")
         return jsonable(svc.batch(batch_id))
 
     @app.post("/api/batches/{batch_id}/pay")
@@ -428,19 +553,30 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         return {"intact": ok, "first_break_line": line, "events": len(svc.log.read())}
 
     @app.post("/api/snapshots/sync")
-    def sync():
+    def sync(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        if not money_roles(_viewer(x_yoraito_user, x_yoraito_roles), visibility.sees_payments):
+            raise PolicyError("only finance can write the analytics snapshots")
         store = SnapshotStore(snapshot_root())
         return {ds: {"snapshot_id": sid, "created": created}
                 for ds, (sid, created) in snapshots.sync(store, TENANT, svc.log.read()).items()}
 
+    if users is not None:
+        auth_web.add_auth_routes(app, users, secure_cookie=os.environ.get("YORAITO_EXPENSES_COOKIE_SECURE") == "1")
     if not guard:
         return app
     if port is None:
         raise ValueError("port is required when the loopback guard is on")
-    key = os.environ.get("YORAITO_EXPENSES_KEY")  # containers have no OS keychain
-
-    def install_key() -> str:
-        return key or installkey.load_or_create(KeyringSecretStore(), APP_NAME)
+    if users is not None:
+        if users.count_admins() == 0:
+            raise SystemExit("Per-user sign-in is on but there is no administrator yet. Create one (the daemon must be stopped):\n"
+                             "  yoraito-expenses user add NAME --role admin")
+        extra = allowed_hosts(dict(os.environ))
+        webauth.add_ui(app)
+        guarded = auth_web.UserGuard(app, store=users, port=port, install_key=install_key,
+                                     open_paths=("/api/health", "/", "/api/auth/mode", "/api/auth/login"), open_prefixes=("/assets/",))
+        guarded.hosts |= set(extra)
+        guarded.origins |= {f"{scheme}://{h}" for h in extra for scheme in ("http", "https")}
+        return guarded  # type: ignore[return-value]
 
     webauth.add_session_routes(app, install_key)
     webauth.add_ui(app)

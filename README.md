@@ -407,6 +407,50 @@ Docker (loopback only, key from the environment):
 YORAITO_EXPENSES_KEY=$(python -c "import secrets;print(secrets.token_urlsafe(32))") docker compose up --build
 ```
 
+### Signing in as yourself (per-user sign-in)
+
+By default the daemon is the single-machine setup: whoever can reach it says who they are (in the page, or in the
+`X-Yoraito-User` and `X-Yoraito-Roles` headers), and that is not proof of anything. Set `YORAITO_EXPENSES_AUTH=users` and it
+becomes real: people have accounts, sign in with a password, and **their roles come from the account store, never from the
+request**. Headers are ignored, and the install key no longer opens the API.
+
+```bash
+yoraito-expenses user add alice --role admin       # the first administrator (the daemon must be stopped); the password is asked for
+YORAITO_EXPENSES_AUTH=users yoraito-expenses serve
+# then sign in at http://127.0.0.1:8787, and add everyone else on the Users page
+```
+
+In Docker, create the first administrator in a one-off container on the same volume, then start it:
+`docker compose run --rm expenses yoraito-expenses user add alice --role admin`, then `YORAITO_EXPENSES_AUTH=users docker compose up`.
+
+**Accounts.** An administrator adds people on the Users page, sets their roles (`manager`, `finance`, `cfo`, `admin`; everyone is an
+employee), disables them (their session ends at once), resets a password, or unlocks a locked name. A new or reset account must
+choose its own password before it can do anything else. At least one administrator always remains.
+`yoraito-expenses user add|list|passwd|roles|disable|enable|unlock` does the same from the machine, and is how a locked-out
+administrator gets back in. Passwords are asked for with a hidden prompt (or `--password-stdin`), never as an argument.
+
+**Passwords and sessions.** Passwords are hashed with scrypt, 12 to 256 characters, with no composition rules (NIST SP 800-63B), and
+the commonest passwords and the account name are refused; this is not a breach-list check. Five wrong attempts lock that name for 15
+minutes, doubling up to a day, for real and made-up names alike so locking reveals nothing, and a wrong password, an unknown name and a
+disabled account all read the same. A session lasts 12 hours or 2 idle hours, uses an HttpOnly, SameSite=Strict cookie, is stored only
+as a hash, and is re-checked against the account on every request, so a role change or a disabling applies at once. Changing your
+password signs you out everywhere else.
+
+**What people can read.** Signing in is not enough on its own, so reads are scoped. You always see your own expenses and nobody else
+sees your drafts. Managers, finance, the CFO and admins also see everyone's *submitted* expenses, because approving and paying need
+that; employees see only their own. A delegate holds the delegated role while it lasts. Budgets are for managers and above, payment
+batches for finance, CFO and admin, and everything that adds up (the summary, the spend report, the CSV, Excel and PDF exports) is
+computed from what you may see. A receipt is readable by whoever uploaded it and by anyone who may read an expense that uses it; a
+duplicate of someone else's receipt is still flagged, without saying whose.
+
+**Reaching it by a name.** Only `127.0.0.1` and `localhost` are accepted by default. To serve a team, put the daemon behind an HTTPS
+proxy and set `YORAITO_EXPENSES_ALLOWED_HOSTS=expenses.example.com` and `YORAITO_EXPENSES_COOKIE_SECURE=1`; a host that is not this
+computer without secure cookies stops startup, because a session cookie that could cross a network in clear text is a stolen session.
+
+**Not here yet.** Two-factor sign-in, personal access tokens (so the AI client can sign in as a person; until then use the default
+mode for it), email password reset, and a team structure (so a manager sees only their reports). Failure counters live in memory, so
+a restart clears them. Rotating the install key signs everyone out, because sessions are keyed from it.
+
 ### Connect an AI client (MCP)
 
 ```bash

@@ -169,6 +169,11 @@ class ExpenseService:
     def delegations(self) -> dict[str, dict]:
         return dele.replay_delegations(self.log.read())
 
+    def delegated_roles(self, user_id: str, now: datetime | None = None) -> set[str]:
+        """The approving roles other people have handed to ``user_id`` that are in force today."""
+        today = self._today(now)
+        return {d["role"] for d in self.delegations().values() if d["delegate"] == user_id and dele.status(d, today) == "active"}
+
     def delegation_list(self, now: datetime | None = None) -> list[dict]:
         """Every delegation, newest first, each with its ``status`` today (active, upcoming, expired or revoked)."""
         today = self._today(now)

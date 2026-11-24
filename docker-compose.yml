@@ -9,6 +9,13 @@ services:
       # Containers have no OS keychain, so the per-install key comes from the environment.
       YORAITO_EXPENSES_KEY: ${YORAITO_EXPENSES_KEY:?set YORAITO_EXPENSES_KEY (any long random string)}
       YORAITO_BASE_CURRENCY: ${YORAITO_BASE_CURRENCY:-USD}
+      # Per-user sign-in: set YORAITO_EXPENSES_AUTH=users, and create the first administrator BEFORE `up`, in a one-off
+      # container on the same volume (the user command refuses to run while the daemon does):
+      #   docker compose run --rm expenses yoraito-expenses user add NAME --role admin
+      YORAITO_EXPENSES_AUTH: ${YORAITO_EXPENSES_AUTH:-headers}
+      # Only when people reach it through an HTTPS proxy under a real name (see the README):
+      YORAITO_EXPENSES_ALLOWED_HOSTS: ${YORAITO_EXPENSES_ALLOWED_HOSTS:-}
+      YORAITO_EXPENSES_COOKIE_SECURE: ${YORAITO_EXPENSES_COOKIE_SECURE:-}
     ports:
       - "127.0.0.1:8787:8787"  # loopback only: receipts and ledgers never leave the machine
     volumes:
