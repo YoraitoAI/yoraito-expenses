@@ -28,11 +28,11 @@ yoraito-expenses ocr-eval eval_data/cord/test.parquet --limit 100 --cache eval_d
 
 | | total (n=95) | subtotal (n=65) | tax (n=41) |
 |---|---|---|---|
-| Tesseract (psm 6) | 36.2% | 18.8% | 10.0% |
+| Tesseract (psm 6) | 34.0% | 18.8% | 10.0% |
 | RapidOCR (PP-OCRv6 small) | 88.4% | 67.7% | 70.7% |
 | **Ensemble** | **91.6%** | 67.7% | 70.7% |
-| Ensemble coverage @ high | 38.9% (37 receipts) | 33.8% (22) | 34.1% (14) |
-| Ensemble precision @ high | 100% (37/37) | 100% (22/22) | 92.9% (13/14) |
+| Ensemble coverage @ high | 34.7% (33 receipts) | 33.8% (22) | 34.1% (14) |
+| Ensemble precision @ high | 100% (33/33) | 100% (22/22) | 92.9% (13/14) |
 
 Time per receipt on the development laptop (Windows, hybrid i5, CPU only): Tesseract 0.5 s, RapidOCR 7.5 s.
 
@@ -55,6 +55,27 @@ Time per receipt on the development laptop (Windows, hybrid i5, CPU only): Tesse
    labels, so treat 72 as approximate); the current rules find it in 84.
 4. **Detection at full photo resolution dominated RapidOCR's time.** Bounding the detector's long side to 960 px
    and capping ONNX threads kept accuracy (87.4% -> 88.4% on totals) and reduced time per receipt (9.0 s -> 7.5 s).
+
+## Real receipts (25 Nov 2026)
+
+CORD is Indonesian and tidy. Eight freely licensed photos and scans from Wikimedia Commons (US restaurant, fuel and shop receipts, a
+skewed photo, an old multi-part form) showed what it does not. The OCR text of each is kept in `tests/data/real_receipt_lines.json` and
+pinned in `tests/test_ocr_real_receipts.py`. What they found, and what changed:
+
+- **`1/4/25` read as 1 April on a receipt from the United States.** An American address (a state and ZIP code, or "USD") now makes
+  month-first the first reading; the other reading is named in the note. It is still flagged, never "high". A bare `$` does not count:
+  Australia, Canada and Singapore use it too.
+- **A ticket number taken as the total, with high confidence** (fuel receipts have no "total" label). The fallback total now skips lines
+  that name something (ticket, approval, invoice, pump, `#`), and on a receipt that writes money with cents it ignores numbers that are
+  not written that way (`55687`; `13.132` gallons, which was being read as thirteen thousand). A total nobody labelled is never "high".
+- **A stray `¥` made a US fuel receipt yen.** A currency symbol now counts only next to a digit, and an American address says dollars.
+- **Vendor.** Greetings ("Welcome to"), store numbers (`#207`) and stray marks are dropped, and when engines disagree the better
+  engine's spelling is the one shown.
+
+Cost, measured on the same 100 CORD receipts: the ensemble's total accuracy is unchanged (91.6%) and precision when "high" is still 100%,
+but coverage when "high" fell from 38.9% to 34.7% because totals with no label are now "medium" at best, and Tesseract alone dropped
+from 36.2% to 34.0% on the total (the ensemble did not move). Not fixed: a badly skewed photo (the Key West receipt) stays unreadable and
+is reported as low confidence, and a two-digit year before 2000 is rejected.
 
 ## What this does not show
 
