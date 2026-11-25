@@ -4,6 +4,7 @@ import {
   type Category, type CategoryForm, type Suggestion, type VendorRule, buildTree, categoryPayload, effectiveGl, emptyCategoryForm,
   validateCategory, validateRule,
 } from "../categories";
+import { type BooksAccount, type BooksLink, glChoices, providerName } from "../accounting";
 import { formatMoney } from "../format";
 import type { Identity } from "../identity";
 
@@ -24,6 +25,14 @@ export function CategoriesPage({ identity, currency }: { identity: Identity; cur
   const [vendor, setVendor] = useState("");
   const [tried, setTried] = useState<{ vendor: string; suggestion: Suggestion | null } | null>(null);
   const canEdit = identity.roles.includes("finance") || identity.roles.includes("admin");
+  // When an accounting system is connected, a GL account is chosen from the books' own chart (read only) instead of typed.
+  const [books, setBooks] = useState<{ provider: string; chart: BooksAccount[] } | null>(null);
+  useEffect(() => {
+    if (!canEdit) return;
+    api<BooksLink>("/api/accounting/link", identity)
+      .then((b) => setBooks(b.connected ? { provider: b.provider, chart: b.chart } : null))
+      .catch(() => setBooks(null));
+  }, [identity.user, canEdit]);
 
   const load = useCallback(() => {
     api<Category[]>("/api/categories", identity).then(setCategories).catch((e: Error) => setError(e.message));
@@ -138,7 +147,17 @@ export function CategoriesPage({ identity, currency }: { identity: Identity; cur
                 {tree.filter((r) => r.category.category_id !== form.category_id).map((r) => <option key={r.category.category_id} value={r.category.category_id}>{"  ".repeat(r.depth)}{r.category.name}</option>)}
               </select>{shown && errors.parent_id && <span className="text-bad">{errors.parent_id}</span>}
             </label>
-            <label className="text-xs text-muted">GL account<input className={input} placeholder="6200" value={form.gl_account_code} onChange={(e) => set("gl_account_code", e.target.value)} />{shown && errors.gl_account_code && <span className="text-bad">{errors.gl_account_code}</span>}</label>
+            <label className="text-xs text-muted">GL account{books ? ` (from ${providerName(books.provider)})` : ""}
+              {books ? (
+                <select className={input} value={form.gl_account_code} onChange={(e) => set("gl_account_code", e.target.value)}>
+                  <option value="">None yet</option>
+                  {glChoices(books.chart, form.gl_account_code).map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}
+                </select>
+              ) : (
+                <input className={input} placeholder="6200" value={form.gl_account_code} onChange={(e) => set("gl_account_code", e.target.value)} />
+              )}
+              {shown && errors.gl_account_code && <span className="text-bad">{errors.gl_account_code}</span>}
+            </label>
             <label className="text-xs text-muted">Limit ({currency})<input className={`${input} tabular-nums`} inputMode="decimal" placeholder="none" value={form.limit_amount} onChange={(e) => set("limit_amount", e.target.value)} />{shown && errors.limit_amount && <span className="text-bad">{errors.limit_amount}</span>}</label>
           </div>
           <div className="mt-3 flex gap-3">

@@ -512,6 +512,37 @@ file**: import a small journal first. Not built: pushing entries straight into a
 connector write support in `yoraito-core`), tax codes (every line is "Tax Exempt"), and expenses paid by a company card posting to a
 card clearing account instead of the payable account.
 
+### Connect your accounting system (read only)
+
+Expenses can read your company's books through the connectors in `yoraito-core` (Xero is wired in so far; QuickBooks, Zoho, Sage,
+NetSuite and Tally are the same kind of connector in core). It is **read only**: it never posts a journal, changes an account or touches a
+payment. Two things use it, both for finance:
+
+- **GL accounts from your real chart.** On **Categories**, the GL account is chosen from the accounts the books have (active ones, expense
+  accounts first), instead of typed. A code that is not in the books is shown as "not in your books".
+- **"Did it get booked?"** On **Accounting**, each journal has **Check in Xero**. The ledger is read back and each expense is matched by its
+  narration and compared line by line: *booked*, *found but not as exported*, or *not found yet*. If the books cannot be read (a login
+  that expired, a Xero plan without the Journals endpoint) it says so; it never says "not booked" for something it could not look at.
+
+The journal itself still travels as a file that your accountant imports (the Xero manual journal format above). Pushing entries straight
+into the books through the provider's API needs write methods that `yoraito-core` does not have yet.
+
+Connect once: create an app in Xero's developer portal (type "mobile or desktop", no secret needed) with the redirect address
+`http://localhost:53682/callback`, then
+
+```
+YORAITO_XERO_CLIENT_ID=<your app's id> yoraito-expenses accounting-authorize xero
+```
+
+Sign in and tick the organisation. The command asks for read-only access, keeps the refresh token in the operating system's keychain (never
+in a file here), and prints the two settings to add: `YORAITO_XERO_AUTH_ID` and `YORAITO_XERO_TENANT_ID`. Then start the daemon with
+`YORAITO_ACCOUNTING=xero`, `YORAITO_XERO_CLIENT_ID`, `YORAITO_XERO_AUTH_ID` and `YORAITO_XERO_TENANT_ID`. (To use another port,
+set `YORAITO_XERO_REDIRECT_PORT` and register that address instead.) A sign-in lasts 60 days; after that run the command again. This needs the operating system's keychain, which a Docker container does not
+have, so for now the link is for a computer install, not the container.
+
+**Not verified against a live organisation.** The tests run core's real Xero connector against a stand-in for Xero's API (it knows only what the
+connector reads), and the consent flow against a stand-in browser. Try it on a Xero demo company first.
+
 ### AI help with receipts and categories (off unless you turn it on)
 
 Set `YORAITO_EXPENSES_AI` to `local` (a model on this computer, such as Ollama) or `cloud`, plus `YORAITO_EXPENSES_LLM_MODEL`

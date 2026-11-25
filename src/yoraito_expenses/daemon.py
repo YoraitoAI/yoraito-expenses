@@ -27,7 +27,7 @@ from yoraito_core.mcp.values import jsonable
 from yoraito_core.secretstore import KeyringSecretStore
 from yoraito_core.storage import SnapshotStore
 
-from . import __version__, activity, ai_assist, auth_web, cards, evidence, export, journals as journals_mod, mailbox as mailbox_mod, notify, receipts, report_pdf, reports, snapshots, visibility, webauth
+from . import __version__, accounting_link as accounting_mod, activity, ai_assist, auth_web, cards, evidence, export, journals as journals_mod, mailbox as mailbox_mod, notify, receipts, report_pdf, reports, snapshots, visibility, webauth
 from . import notify_email, resets as resets_mod
 from . import trips as trips_mod
 from .capture import ScanService, review
@@ -184,7 +184,8 @@ def default_service() -> ExpenseService:
 def create_app(service: ExpenseService | None = None, *, port: int | None = None, guard: bool = True,
                scans: ScanService | None = None, assistant: ai_assist.Assistant | None = None,
                users: UserStore | None = None, mailbox=None, mailer: notify_email.Mailer | None = None,
-               public_url: str = "") -> FastAPI:
+               public_url: str = "",
+               accounting: accounting_mod.AccountingLink | None = None) -> FastAPI:
     svc = service or default_service()
     scans = scans or ScanService()
     app = FastAPI(title="yoraito-expenses", version=__version__)
@@ -396,6 +397,41 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         except ValueError:
             raise HTTPException(422, "start and end must be dates like 2026-11-30") from None
         return jsonable(svc.create_journal(_actor(x_yoraito_user, x_yoraito_roles), str(body.get("format", "csv")), _payable(), lo, hi))
+
+    def _linked() -> accounting_mod.AccountingLink:
+        if accounting is None:
+            raise HTTPException(404, "no accounting system is connected (see the README, \"Connect your accounting system\")")
+        return accounting
+
+    def _from_books(action):
+        try:
+            return action()
+        except accounting_mod.LinkError as exc:
+            raise HTTPException(502, str(exc)) from None
+
+    @app.get("/api/accounting/link")
+    def accounting_link_status(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Whether an accounting system is connected, and its chart of accounts (read, never written). Finance only."""
+        _accounting_only(x_yoraito_user, x_yoraito_roles)
+        if accounting is None:
+            return {"connected": False}
+        chart = _from_books(accounting.chart)
+        return {**accounting.status(), "chart": chart}
+
+    @app.post("/api/accounting/link/sync")
+    def accounting_link_sync(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        _accounting_only(x_yoraito_user, x_yoraito_roles)
+        _from_books(_linked().sync_chart)
+        return {**_linked().status(), "chart": _linked().chart(sync=False)}
+
+    @app.post("/api/journals/{journal_id}/check")
+    def check_journal(journal_id: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
+        """Read the ledger back from the accounting system and say which of this journal's expenses are booked there."""
+        _accounting_only(x_yoraito_user, x_yoraito_roles)
+        found = svc.journals().get(journal_id)
+        if found is None:
+            raise NotFound(f"no journal {journal_id}")
+        return _from_books(lambda: _linked().check(found))
 
     @app.get("/api/journals/{journal_id}/download")
     def download_journal(journal_id: str, date_format: str | None = None, x_yoraito_user: str | None = Header(None),
@@ -968,4 +1004,5 @@ def run(host: str = "127.0.0.1", port: int = 8787) -> None:
     for notifier in notify.all_from_env(dict(os.environ), data_root()):
         notifier.start(lambda: (svc.log.read(), svc.all()))
     uvicorn.run(create_app(svc, port=port, scans=scans, mailbox=mailbox, mailer=notify_email.mailer_from_env(dict(os.environ)),
-                           public_url=resets_mod.public_url_from_env(dict(os.environ))), host=host, port=port)
+                           public_url=resets_mod.public_url_from_env(dict(os.environ)),
+                           accounting=accounting_mod.from_env(dict(os.environ), data_root())), host=host, port=port)

@@ -72,7 +72,32 @@ def main(argv: list[str] | None = None) -> int:
     mb = sub.add_parser("mailbox-authorize", help="Let the daemon read a Gmail or Microsoft 365 receipts mailbox (one-off browser sign-in)")
     mb.add_argument("--no-browser", action="store_true", help="print the address instead of opening it")
 
+    ac = sub.add_parser("accounting-authorize", help="Let Expenses READ your accounting system (one-off browser sign-in; Xero so far)")
+    ac.add_argument("provider", choices=["xero"])
+    ac.add_argument("--no-browser", action="store_true", help="print the address instead of opening it")
+
     args = parser.parse_args(argv)
+    if args.command == "accounting-authorize":
+        import os
+
+        import httpx
+        from yoraito_core.connectors.xero.auth import XeroAuth
+        from yoraito_core.secretstore import KeyringSecretStore
+
+        from . import accounting_authorize as aa
+
+        env = dict(os.environ)
+        try:
+            client_id = (env.get("YORAITO_XERO_CLIENT_ID") or "").strip()
+            if not client_id:
+                raise aa.AuthorizeError("Set YORAITO_XERO_CLIENT_ID (the id of your Xero app) first.")
+            result = aa.authorize(env, auth=XeroAuth(client_id, KeyringSecretStore(), httpx.Client(timeout=30.0)),
+                                  open_browser=not args.no_browser)
+        except aa.AuthorizeError as exc:
+            print(f"Not authorised: {exc}")
+            return 1
+        print(aa.settings_text(result))
+        return 0
     if args.command == "mailbox-authorize":
         import os
 

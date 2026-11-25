@@ -49,3 +49,49 @@ export function downloadName(j: Pick<JournalMeta, "journal_id" | "format">): str
 }
 
 export const SETUP_NOTE = "Set the account the credit side books to (for example your employee reimbursements payable account) as YORAITO_GL_PAYABLE, then restart. Until then a journal cannot be created.";
+
+// ── the link to the company's accounting system (read only) ──────────────────────────────────────────────────────
+
+export interface BooksAccount {
+  code: string;
+  name: string;
+  type: string;
+  is_expense: boolean;
+}
+
+export type BooksLink = { connected: false } | { connected: true; provider: string; organisation: string; synced_at: number | null; accounts: number; chart: BooksAccount[] };
+
+export interface BooksCheck {
+  provider: string;
+  booked: number;
+  different: number;
+  missing: number;
+  entries: { expense_id: string; narration: string; status: "booked" | "different" | "missing"; lines_expected: number; lines_found: number }[];
+}
+
+const PROVIDER_NAME: Record<string, string> = { xero: "Xero", quickbooks: "QuickBooks" };
+export const providerName = (p: string): string => PROVIDER_NAME[p] ?? p;
+
+/** What a person is told after reading the books back. "Missing" is only said when the ledger was read and the entry is not in it. */
+export function checkText(c: BooksCheck): string {
+  const where = providerName(c.provider);
+  const total = c.booked + c.different + c.missing;
+  if (total === 0) return "Nothing to check.";
+  if (c.booked === total) return `All ${total} ${total === 1 ? "expense is" : "expenses are"} booked in ${where}.`;
+  const parts = [`${c.booked} of ${total} booked in ${where}`];
+  if (c.different) parts.push(`${c.different} found but not as exported`);
+  if (c.missing) parts.push(`${c.missing} not found yet`);
+  return parts.join(", ") + ".";
+}
+
+/** The accounts a category's GL code can be chosen from: expense accounts first, then the rest, each as "code · name". */
+export function glChoices(chart: BooksAccount[], current: string): { code: string; label: string }[] {
+  const ordered = [...chart.filter((a) => a.is_expense), ...chart.filter((a) => !a.is_expense)];
+  const out = ordered.map((a) => ({ code: a.code, label: `${a.code} · ${a.name}` }));
+  if (current && !chart.some((a) => a.code === current)) out.unshift({ code: current, label: `${current} · not in your books` });
+  return out;
+}
+
+export function syncedText(at: number | null): string {
+  return at === null ? "chart not read yet" : `chart read ${new Date(at * 1000).toLocaleString()}`;
+}
