@@ -118,6 +118,9 @@ def _amount_decision(name: str, extractions: dict[str, Extraction], anchor: dict
         confidence = MEDIUM
     else:
         confidence = LOW
+    guessed = name == "total" and not strong and keyword[value] < 1.0
+    if guessed and confidence == HIGH:  # no label pointed at it: never "high", however many engines agree on the same number
+        confidence = MEDIUM
     if strong or trivial:
         checks = [f"balances: {formula}" if name == "total" else formula]
         if trivial:
@@ -126,6 +129,8 @@ def _amount_decision(name: str, extractions: dict[str, Extraction], anchor: dict
         checks = ["no arithmetic check available"] if name == "total" else []
     if implausible:
         checks.append("total is below the subtotal and no discount was read")
+    if guessed:
+        checks.append("no 'total' label was found: this is the largest amount that looks like money")
     return Decision(value, confidence, engines, [s[1] for s in scored[1:]], checks)
 
 
@@ -145,11 +150,18 @@ def _text_decision(name: str, extractions: dict[str, Extraction], fuzzy: float =
                 break
         else:
             groups.append((_norm(cand.value), [eng], cand))
-    groups.sort(key=lambda g: (-len(g[1]), -g[2].score))
+    # Within a group the reading of the engine we trust most is the one shown.
+    for g in groups:
+        g_best = max(((e, tops[e]) for e in g[1]), key=lambda pair: ENGINE_WEIGHT.get(pair[0], 1.0))[1]
+        groups[groups.index(g)] = (g[0], g[1], g_best)
+    groups.sort(key=lambda g: (-len(g[1]), -sum(ENGINE_WEIGHT.get(e, 1.0) for e in g[1]), -g[2].score))
     _, engines, best = groups[0]
     n = len(extractions)
     confidence = HIGH if n >= 2 and len(engines) == n else MEDIUM if len(engines) >= 2 else LOW
-    note = "day/month order is ambiguous on the receipt" if getattr(best, "ambiguous", False) else ""
+    note = ""
+    if getattr(best, "ambiguous", False):
+        other = getattr(best, "alt", None)
+        note = "day/month order is ambiguous on the receipt" + (f": read as {best.value}, the other reading is {other}" if other else "")
     if note and confidence == HIGH:
         confidence = MEDIUM
     return Decision(best.value, confidence, engines, [g[2].value for g in groups[1:]], note=note)

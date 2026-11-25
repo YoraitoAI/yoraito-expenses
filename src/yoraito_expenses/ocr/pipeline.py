@@ -12,7 +12,7 @@ from datetime import date
 from pathlib import Path
 
 from .engines import Engine, get_engines
-from .fields import Extraction, extract
+from .fields import Extraction, extract, is_american
 from .preprocess import UnreadablePdf, is_pdf, load, prepare, render_pdf
 from .reconcile import Decision, reconcile
 from .types import EngineResult
@@ -56,7 +56,9 @@ def prepared_info(source: bytes | str | Path, variant: str = "raw") -> tuple[int
 
 def analyse(results: dict[str, EngineResult], today: date | None = None) -> tuple[dict[str, Extraction], dict[str, Decision]]:
     """Extract fields from each engine's text and reconcile them. Engines that failed are left out."""
-    extractions = {name: extract(r.lines, today) for name, r in results.items() if not r.error and r.lines}
+    usable = {name: r for name, r in results.items() if not r.error and r.lines}
+    american = any(is_american([l.text for l in r.lines]) for r in usable.values())
+    extractions = {name: extract(r.lines, today, american) for name, r in usable.items()}
     return extractions, reconcile(extractions) if extractions else {}
 
 
