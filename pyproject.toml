@@ -4,7 +4,7 @@ version = "0.1.0.dev0"
 description = "Local-first expense management: receipt OCR, approval workflows and reimbursement tracking."
 readme = "README.md"
 requires-python = ">=3.11"
-license = "MIT"
+license = "AGPL-3.0-only"
 dependencies = [
     "yoraito-core",
     "fastapi>=0.115",
