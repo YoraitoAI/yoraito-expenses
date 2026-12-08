@@ -2027,7 +2027,7 @@ wheels = [
 [[package]]
 name = "yoraito-core"
 version = "0.2.0"
-source = { git = "https://github.com/YoraitoAI/yoraito-core?rev=af6f778ce13d6533f6cb79742287322d3e73f915#af6f778ce13d6533f6cb79742287322d3e73f915" }
+source = { git = "https://github.com/YoraitoAI/yoraito-core?rev=b881d59f3468811b009293451499c6c9d2224961#b881d59f3468811b009293451499c6c9d2224961" }
 dependencies = [
     { name = "cryptography" },
     { name = "duckdb" },
@@ -2113,7 +2113,7 @@ requires-dist = [
     { name = "reportlab", marker = "extra == 'dev'", specifier = ">=4" },
     { name = "reportlab", marker = "extra == 'pdf'", specifier = ">=4" },
     { name = "uvicorn", specifier = ">=0.30" },
-    { name = "yoraito-core", extras = ["mcp"], git = "https://github.com/YoraitoAI/yoraito-core?rev=af6f778ce13d6533f6cb79742287322d3e73f915" },
+    { name = "yoraito-core", extras = ["mcp"], git = "https://github.com/YoraitoAI/yoraito-core?rev=b881d59f3468811b009293451499c6c9d2224961" },
 ]
 provides-extras = ["ocr", "pdf", "excel", "ai", "dev"]
 
