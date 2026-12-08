@@ -153,7 +153,8 @@ def test_a_stopped_daemon_is_reported_clearly(tmp_path):
         server.tools["expenses_list"]()
 
 
-def test_the_daemon_guard_still_applies_to_the_mcp_client(svc, tmp_path):
+def test_the_daemon_guard_still_applies_to_the_mcp_client(svc, tmp_path, monkeypatch):
+    monkeypatch.setenv("YORAITO_EXPENSES_KEY", "g" * 32)
     daemon = TestClient(create_app(svc, port=8787), base_url=BASE)
     bad = DaemonClient(BASE, "wrong-key", http=daemon)
     server = FakeServer()

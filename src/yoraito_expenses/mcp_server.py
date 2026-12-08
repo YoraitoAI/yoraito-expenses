@@ -153,6 +153,15 @@ def add_tools(server, audit: ToolAudit, client: DaemonClient) -> list[str]:
     return names
 
 
+def register(target, context) -> None:
+    """yoraito-mcp pack: the same expenses tools on the shared server, audited there.
+
+    The tools read the running local daemon; without it they return the daemon's start hint. They can only
+    read and record proposals, never approve, pay or post.
+    """
+    add_tools(target, ToolAudit(data_root() / "tool_calls.jsonl"), _client_from_env())
+
+
 def build_server(audit: ToolAudit | None = None, client: DaemonClient | None = None):
     from yoraito_core.mcp import create_server
     from yoraito_core.mcp.boundary import server_instructions

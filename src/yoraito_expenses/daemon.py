@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hmac
 import os
+import secrets
 import re
 import tempfile
 from collections.abc import Callable
@@ -82,9 +83,22 @@ def _policy_from_env() -> Policy:
 
 def _install_key() -> Callable[[], str]:
     key = os.environ.get("YORAITO_EXPENSES_KEY")  # containers have no OS keychain
+    path = data_root() / "install-key"
 
     def install_key() -> str:
-        return key or installkey.load_or_create(KeyringSecretStore(), APP_NAME)
+        if key:
+            return key
+        if path.is_file():
+            saved = path.read_text(encoding="utf-8").strip()
+            if saved:
+                return saved
+        value = installkey.load_or_create(KeyringSecretStore(), APP_NAME)
+        path.write_text(value + "\n", encoding="utf-8")
+        try:
+            path.chmod(0o600)
+        except OSError:
+            pass
+        return value
 
     return install_key
 
@@ -982,6 +996,28 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
         guarded.hosts |= loopback_hosts(published)
         guarded.origins |= loopback_origins(published)
     return guarded  # type: ignore[return-value]
+
+
+def desktop_app():
+    """The ASGI app the desktop shell starts.
+
+    It uses the default single-machine mode and creates the install key as a file beside the data, so
+    Electron can mint a login code without a keychain prompt from a second process.
+    """
+    port = int(os.environ.get("YORAITO_PORT", "8787"))
+    path = data_root() / "install-key"
+    key = os.environ.get("YORAITO_EXPENSES_KEY")
+    if not key and path.is_file():
+        key = path.read_text(encoding="utf-8").strip()
+    if not key:
+        key = secrets.token_urlsafe(32)
+        path.write_text(key + "\n", encoding="utf-8")
+        try:
+            path.chmod(0o600)
+        except OSError:
+            pass
+    os.environ["YORAITO_EXPENSES_KEY"] = key
+    return create_app(default_service(), port=port, scans=ScanService())
 
 
 def run(host: str = "127.0.0.1", port: int = 8787) -> None:

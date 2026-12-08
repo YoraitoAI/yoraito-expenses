@@ -1,0 +1,7 @@
+# Test fixtures, not live credentials:
+# - a reset-link token in a frontend unit test
+# - the RFC 6238 TOTP test vector
+# - a fake API key that checks redaction
+adfd274a1dd34904b79bc08d9908c2de7a00c212:frontend/src/reset.test.ts:generic-api-key:10
+31400a560c5e495c2dda011ebfc97e931f2dd06a:tests/test_totp.py:generic-api-key:114
+c9a20ab202e422bd5616133a82e93a2f4de97399:tests/test_ai_assist.py:generic-api-key:206

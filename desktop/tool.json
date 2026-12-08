@@ -1,0 +1,68 @@
+{
+  "name": "Yoraito Expenses",
+  "id": "expenses",
+  "appId": "ai.yoraito.expenses",
+  "version": "0.1.0",
+  "description": "Local receipt capture, approval chains, reimbursement tracking and expense reports.",
+  "port": 0,
+  "healthPath": "/api/health",
+  "externalLinks": [],
+  "crashMessage": "Your expenses and receipts on this computer are safe.",
+  "startup": {
+    "type": "login-code",
+    "mintPath": "/api/session/code",
+    "keyHeader": "x-yoraito-key",
+    "keyFile": "expenses/install-key",
+    "urlField": "url"
+  },
+  "backend": {
+    "app": "yoraito_expenses.daemon:desktop_app",
+    "factory": true,
+    "blockedRoutes": [],
+    "scrubEnv": [
+      "OPENAI_API_KEY",
+      "ANTHROPIC_API_KEY"
+    ],
+    "env": {
+      "YORAITO_EXPENSES_AUTH": "headers"
+    },
+    "legacyDataDirs": []
+  },
+  "build": {
+    "pythonPaths": [
+      "src"
+    ],
+    "addData": [
+      [
+        "src/yoraito_expenses/static",
+        "yoraito_expenses/static"
+      ]
+    ],
+    "hiddenImports": [
+      "yoraito_expenses.daemon",
+      "onnxruntime",
+      "pypdfium2",
+      "rapidocr"
+    ],
+    "collectSubmodules": [
+      "uvicorn",
+      "yoraito_expenses",
+      "rapidocr"
+    ],
+    "frontend": {
+      "dir": "frontend",
+      "commands": [
+        [
+          "npm",
+          "ci"
+        ],
+        [
+          "npm",
+          "run",
+          "build"
+        ]
+      ]
+    },
+    "noticesPackage": "yoraito-expenses"
+  }
+}
