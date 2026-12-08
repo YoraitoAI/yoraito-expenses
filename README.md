@@ -79,6 +79,16 @@ cd frontend && npm ci && npm run build
 The user and operator guide is [docs/USER_GUIDE.md](docs/USER_GUIDE.md). Design decisions are in
 [docs/decisions.md](docs/decisions.md); OCR measurements are in [docs/ocr-benchmark.md](docs/ocr-benchmark.md).
 
+## MCP server in the desktop install
+
+The Windows installer also ships `yoraito-expenses-mcp.exe` at
+`%LOCALAPPDATA%\Programs\Yoraito Expenses\resources\mcp\yoraito-expenses-mcp.exe`. The release page carries the same
+binary and its SHA-256. Add it as a local stdio MCP server.
+
+It reads and writes the same `~/.yoraito/expenses` data as the app. The Claude suite serves the
+same tools through `yoraito-mcp`; this standalone binary is for YoraitoWork, Cursor and other
+MCP clients.
+
 ## License
 
 AGPL-3.0-only. See [LICENSE](LICENSE).

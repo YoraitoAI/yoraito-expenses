@@ -2,8 +2,13 @@
   "name": "Yoraito Expenses",
   "id": "expenses",
   "appId": "ai.yoraito.expenses",
-  "version": "0.1.0",
+  "version": "0.1.0-alpha.2",
   "description": "Local receipt capture, approval chains, reimbursement tracking and expense reports.",
+  "mcp": {
+    "name": "yoraito-expenses-mcp",
+    "module": "yoraito_expenses.mcp_server",
+    "collectSubmodules": false
+  },
   "port": 0,
   "healthPath": "/api/health",
   "externalLinks": [],

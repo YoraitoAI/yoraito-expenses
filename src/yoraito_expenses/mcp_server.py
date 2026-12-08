@@ -214,13 +214,14 @@ def build_server(audit: ToolAudit | None = None, client: DaemonClient | None = N
     from . import __version__
 
     server = create_server("yoraito-expenses", server_instructions(PRODUCT, WORKFLOW), __version__)
-    add_tools(server, audit or ToolAudit(data_root() / "tool_calls.jsonl"), client or _client_from_env())
+    add_tools(server, audit or ToolAudit(data_root() / "tool_calls.jsonl"), client or _LazyClient())
     return server
 
 
 def main() -> None:
     """``yoraito-expenses-mcp``: the expenses tools over stdio, for a client that starts its own servers."""
-    build_server().run(transport="stdio")
+    from yoraito_core.mcp import serve_stdio
+    serve_stdio(build_server())
 
 
 if __name__ == "__main__":

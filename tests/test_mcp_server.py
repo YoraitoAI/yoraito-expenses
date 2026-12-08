@@ -191,3 +191,12 @@ def test_the_yoraito_mcp_pack_names_all_carry_the_expenses_prefix():
     assert len(names) == len(mcp_server.PACK_NAMES)
     assert all(name.startswith("expenses_") for name in names)
     assert names == {mcp_server.PACK_NAMES[name] for name in READ_TOOLS | PROPOSE_TOOLS}
+
+
+def test_building_the_server_does_not_read_the_daemon_key(monkeypatch):
+    """A client must get initialize/tools-list before a Keychain prompt or a missing daemon."""
+    def boom():
+        raise AssertionError("build_server resolved the daemon key at startup")
+
+    monkeypatch.setattr(mcp_server, "_client_from_env", boom)
+    mcp_server.build_server()
