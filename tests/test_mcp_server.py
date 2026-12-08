@@ -184,3 +184,10 @@ def test_the_client_acts_as_a_plain_employee(monkeypatch):
     monkeypatch.setenv("YORAITO_MCP_USER", "alice")
     headers = mcp_server._client_from_env().headers
     assert headers["X-Yoraito-User"] == "alice" and "X-Yoraito-Roles" not in headers
+
+
+def test_the_yoraito_mcp_pack_names_all_carry_the_expenses_prefix():
+    names = set(mcp_server.PACK_NAMES.values())
+    assert len(names) == len(mcp_server.PACK_NAMES)
+    assert all(name.startswith("expenses_") for name in names)
+    assert names == {mcp_server.PACK_NAMES[name] for name in READ_TOOLS | PROPOSE_TOOLS}

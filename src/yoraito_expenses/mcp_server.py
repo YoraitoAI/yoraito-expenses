@@ -45,7 +45,16 @@ DEFAULT_URL = "http://127.0.0.1:8787"
 
 def _client_from_env() -> DaemonClient:
     token = os.environ.get("YORAITO_EXPENSES_TOKEN", "").strip()
-    key = "" if token else (os.environ.get("YORAITO_EXPENSES_KEY") or installkey.load_or_create(KeyringSecretStore(), "expenses"))
+    key = "" if token else os.environ.get("YORAITO_EXPENSES_KEY", "")
+    if not key and not token:
+        keyfile = data_root() / "install-key"
+        if keyfile.is_file():
+            key = keyfile.read_text(encoding="utf-8").strip()
+    if not key and not token:
+        try:
+            key = installkey.load_or_create(KeyringSecretStore(), "expenses")
+        except Exception:
+            key = ""  # a suite or agent may start before the app; tools will say to start it
     client = DaemonClient(os.environ.get("YORAITO_EXPENSES_URL", DEFAULT_URL), key,
                           start_hint="Start it with `yoraito-expenses serve`.")
     if token:
@@ -69,7 +78,7 @@ def _note(summary: str | None) -> str:
     return (summary or "").strip()[:300]
 
 
-def add_tools(server, audit: ToolAudit, client: DaemonClient) -> list[str]:
+def add_tools(server, audit: ToolAudit, client: DaemonClient, name_map: dict[str, str] | None = None) -> list[str]:
     """The expenses tools, on an MCPServer or on yoraito-mcp's shared server. Returns their names."""
     from mcp.types import ToolAnnotations
 
@@ -77,11 +86,13 @@ def add_tools(server, audit: ToolAudit, client: DaemonClient) -> list[str]:
     # A proposal is a recorded suggestion, not a change to any expense, and is never destructive.
     propose = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False)
     names: list[str] = []
+    name_map = name_map or {}
 
     def tool(name: str, annotations):
         def decorate(fn):
-            names.append(name)
-            return server.tool(name=name, annotations=annotations)(audited(audit, name)(fn))
+            exposed = name_map.get(name, name)
+            names.append(exposed)
+            return server.tool(name=exposed, annotations=annotations)(audited(audit, exposed)(fn))
         return decorate
 
     @tool("expenses_list", read)
@@ -153,13 +164,47 @@ def add_tools(server, audit: ToolAudit, client: DaemonClient) -> list[str]:
     return names
 
 
+class _LazyClient:
+    """Resolve the daemon key on the first tool call, not when the suite loads its packs."""
+
+    def __init__(self):
+        self._client = None
+
+    def _get(self):
+        if self._client is None:
+            self._client = _client_from_env()
+        return self._client
+
+    def get(self, *args, **kwargs):
+        return self._get().get(*args, **kwargs)
+
+    def post(self, *args, **kwargs):
+        return self._get().post(*args, **kwargs)
+
+
+# yoraito-mcp requires every tool of a pack to carry the pack prefix. The standalone server keeps its historical
+# names; the pack presents the same functions as expenses_*.
+PACK_NAMES = {
+    "expenses_list": "expenses_list",
+    "expense_get": "expenses_get",
+    "budget_status": "expenses_budget_status",
+    "categories_list": "expenses_categories_list",
+    "category_suggest": "expenses_category_suggest",
+    "spend_summary": "expenses_spend_summary",
+    "proposals_list": "expenses_proposals_list",
+    "audit_verify": "expenses_audit_verify",
+    "propose_create_expense": "expenses_propose_create_expense",
+    "propose_update_draft": "expenses_propose_update_draft",
+}
+
+
 def register(target, context) -> None:
     """yoraito-mcp pack: the same expenses tools on the shared server, audited there.
 
     The tools read the running local daemon; without it they return the daemon's start hint. They can only
     read and record proposals, never approve, pay or post.
     """
-    add_tools(target, ToolAudit(data_root() / "tool_calls.jsonl"), _client_from_env())
+    add_tools(target, ToolAudit(data_root() / "tool_calls.jsonl"), _LazyClient(), PACK_NAMES)
 
 
 def build_server(audit: ToolAudit | None = None, client: DaemonClient | None = None):
