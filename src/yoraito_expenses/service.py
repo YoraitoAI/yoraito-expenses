@@ -435,7 +435,10 @@ class ExpenseService:
 
     @staticmethod
     def _today(now: datetime | None) -> date:
-        return (now or datetime.now(timezone.utc)).date()
+        # Delegation dates are calendar dates the person chose, so the default is
+        # the local date, not the UTC date. Near midnight in a non-UTC timezone
+        # the two differ and a delegation can look expired or upcoming by a day.
+        return (now or datetime.now()).date()
 
     def acting_for(self, user_id: str, now: datetime | None = None) -> set[str]:
         """Whose manager authority this person holds: their own, and that of anyone who has delegated the manager role to them."""
