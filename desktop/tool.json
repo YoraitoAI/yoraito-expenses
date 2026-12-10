@@ -2,7 +2,7 @@
   "name": "Yoraito Expenses",
   "id": "expenses",
   "appId": "ai.yoraito.expenses",
-  "version": "0.1.0-alpha.2",
+  "version": "0.1.0-alpha.3",
   "description": "Local receipt capture, approval chains, reimbursement tracking and expense reports.",
   "mcp": {
     "name": "yoraito-expenses-mcp",
