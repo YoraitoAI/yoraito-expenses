@@ -106,3 +106,23 @@ def test_public_port_setting_is_checked():
             assert "must be a port number" in str(exc)
         else:
             raise AssertionError(f"{bad!r} was accepted")
+
+
+def test_standalone_serve_falls_back_to_a_file_key_when_the_keychain_is_denied(tmp_path, monkeypatch):
+    """A headless macOS daemon has no Electron parent to unlock the keychain.
+
+    The daemon must still start and write the shared file key the MCP server reads, rather than
+    failing every request with KeychainDenied.
+    """
+    from yoraito_expenses import daemon
+
+    monkeypatch.setenv("YORAITO_HOME", str(tmp_path))
+    monkeypatch.delenv("YORAITO_EXPENSES_KEY", raising=False)
+
+    def denied(*args, **kwargs):
+        raise RuntimeError("Keychain Access Denied")
+
+    monkeypatch.setattr(daemon.installkey, "load_or_create", denied)
+    value = daemon._install_key()()
+    assert len(value) > 20
+    assert (tmp_path / "expenses" / "install-key").read_text().strip() == value

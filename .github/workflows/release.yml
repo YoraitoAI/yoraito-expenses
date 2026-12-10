@@ -40,7 +40,18 @@ jobs:
           }
           if (-not $ok) { Stop-Process -Id $p.Id -Force; throw "The packaged backend did not answer /api/health." }
           Stop-Process -Id $p.Id -Force
-      - name: Upload the installer
+      - name: Build the standalone daemon
+        run: uv run --frozen --no-sync python packaging/build_daemon.py --dist release
+      - name: Write the daemon checksum
+        shell: pwsh
+        run: |
+          $exe = "release\yoraito-expenses.exe"
+          if (-not (Test-Path $exe)) { throw "The daemon was not built: $exe" }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$exe.sha256", "$hash *yoraito-expenses.exe`n")
+          $bytes = (Get-Item $exe).Length
+          Add-Content "release\RELEASE_NOTES.md" "`n* Standalone daemon: ``yoraito-expenses.exe`` ($('{0:N0}' -f $bytes) bytes). Run ``yoraito-expenses serve`` before adding the MCP server if the desktop app is not installed. The macOS zip carries the same daemon."
+      - name: Upload the Windows assets
         uses: actions/upload-artifact@v4
         with:
           name: yoraito-expenses-windows
@@ -51,14 +62,75 @@ jobs:
             release/THIRD-PARTY-NOTICES.txt
           if-no-files-found: error
           retention-days: 14
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require Apple silicon
+        run: test "$(uname -m)" = "arm64"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install
+        run: uv sync --frozen --extra dev --extra ocr --extra pdf --extra excel
+      - name: Build the MCP server
+        run: uv run --frozen --no-sync python desktop/build_desktop.py --mcp-only
+      - name: Build the standalone daemon
+        run: |
+          mkdir -p release-macos
+          cp desktop/stage/mcp/yoraito-expenses-mcp release-macos/
+          uv run --frozen --no-sync python packaging/build_daemon.py --dist release-macos
+      - name: Write the notices
+        run: |
+          uv run --frozen --no-sync python packaging/third_party_notices.py \
+            release-macos/THIRD-PARTY-NOTICES.txt \
+            --package yoraito-expenses --extra ocr --extra pdf --extra excel \
+            --title "Yoraito Expenses"
+      - name: Write checksums and zip
+        run: |
+          cd release-macos
+          for file in yoraito-expenses-mcp yoraito-expenses; do
+            shasum -a 256 "$file" | awk '{print $1" *'$file'"}' > "$file.sha256"
+          done
+          zip -j yoraito-expenses-macos-arm64.zip yoraito-expenses-mcp yoraito-expenses THIRD-PARTY-NOTICES.txt
+          shasum -a 256 yoraito-expenses-macos-arm64.zip | awk '{print $1" *yoraito-expenses-macos-arm64.zip"}' > yoraito-expenses-macos-arm64.zip.sha256
+      - name: Upload the macOS assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: yoraito-expenses-macos
+          path: |
+            release-macos/yoraito-expenses-macos-arm64.zip
+            release-macos/yoraito-expenses-macos-arm64.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the assets
+        uses: actions/download-artifact@v4
+        with:
+          pattern: yoraito-expenses-*
+          path: release-assets
+          merge-multiple: true
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = $env:GITHUB_REF_NAME
-          $assets = @(Get-ChildItem release\*.exe, release\*.sha256, release\RELEASE_NOTES.md, release\THIRD-PARTY-NOTICES.txt -ErrorAction SilentlyContinue | ForEach-Object FullName)
-          if ($assets.Count -lt 3) { throw "Expected the installer, MCP server and checksums in release/." }
-          gh release create $tag @assets `
-            --repo $env:GITHUB_REPOSITORY --title "Yoraito Expenses $tag" --notes-file release\RELEASE_NOTES.md --prerelease
+          tag="$GITHUB_REF_NAME"
+          notes="release-assets/RELEASE_NOTES.md"
+          if [ ! -f "$notes" ]; then notes="docs/RELEASE.md"; fi
+          gh release create "$tag" release-assets/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Yoraito Expenses $tag" \
+            --notes-file "$notes" \
+            --prerelease

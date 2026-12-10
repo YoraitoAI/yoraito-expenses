@@ -92,7 +92,13 @@ def _install_key() -> Callable[[], str]:
             saved = path.read_text(encoding="utf-8").strip()
             if saved:
                 return saved
-        value = installkey.load_or_create(KeyringSecretStore(), APP_NAME)
+        try:
+            value = installkey.load_or_create(KeyringSecretStore(), APP_NAME)
+        except Exception:
+            # A standalone daemon has no Electron parent to unlock the keychain (and a headless
+            # launch may deny it). The file key is the same shared local secret the desktop app
+            # writes, with 0600 permissions, so the MCP server can still authenticate.
+            value = secrets.token_urlsafe(32)
         path.write_text(value + "\n", encoding="utf-8")
         try:
             path.chmod(0o600)

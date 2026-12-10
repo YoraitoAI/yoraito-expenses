@@ -200,3 +200,22 @@ def test_building_the_server_does_not_read_the_daemon_key(monkeypatch):
 
     monkeypatch.setattr(mcp_server, "_client_from_env", boom)
     mcp_server.build_server()
+
+
+def test_propose_tools_work_through_the_lazy_client_with_no_injected_client(tmp_path, monkeypatch, svc):
+    """The standalone server and the Claude suite build the tools with _LazyClient.
+
+    Regression: _need_user read client.headers, which _LazyClient did not expose, so every propose
+    call failed with AttributeError before the daemon was contacted.
+    """
+    monkeypatch.setenv("YORAITO_EXPENSES_KEY", KEY)
+    monkeypatch.setenv("YORAITO_MCP_USER", "alice")
+    daemon = TestClient(create_app(svc, port=8787), base_url=BASE)
+    resolved = mcp_server._client_from_env()
+    resolved.http = daemon
+    monkeypatch.setattr(mcp_server, "_client_from_env", lambda: resolved)
+    server = FakeServer()
+    mcp_server.add_tools(server, ToolAudit(tmp_path / "tool_calls.jsonl"), mcp_server._LazyClient())
+    made = server.tools["propose_create_expense"](**NEW)
+    assert made["status"] == "pending" and made["on_behalf_of"] == "alice"
+    assert svc.all() == {}

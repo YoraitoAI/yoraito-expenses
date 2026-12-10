@@ -413,6 +413,8 @@ def write_release_notes(
             f"  SHA-256: `{mcp_checksum}`. Add it as a local stdio MCP server in YoraitoWork or any MCP client.\n"
             f"  It reads and writes only `%USERPROFILE%\\.yoraito\\{tool['id']}\\`.\n"
         )
+        if tool["id"] == "expenses":
+            mcp_line += "  It needs the Expenses app, or the standalone `yoraito-expenses serve` daemon, on this machine.\n"
     (RELEASE / "RELEASE_NOTES.md").write_text(
         f"""# {tool['name']} {tool['version']} for Windows
 

@@ -181,6 +181,11 @@ class _LazyClient:
     def post(self, *args, **kwargs):
         return self._get().post(*args, **kwargs)
 
+    @property
+    def headers(self):
+        """The resolved client's headers, so callers such as _need_user can inspect them before a request."""
+        return self._get().headers
+
 
 # yoraito-mcp requires every tool of a pack to carry the pack prefix. The standalone server keeps its historical
 # names; the pack presents the same functions as expenses_*.
