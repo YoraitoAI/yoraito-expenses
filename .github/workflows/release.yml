@@ -78,6 +78,11 @@ jobs:
           node-version: "22"
       - name: Install
         run: uv sync --frozen --extra dev --extra ocr --extra pdf --extra excel
+      - name: Build the web interface
+        run: |
+          cd frontend
+          npm ci
+          npm run build
       - name: Build the MCP server
         run: uv run --frozen --no-sync python desktop/build_desktop.py --mcp-only
       - name: Build the standalone daemon
