@@ -60,6 +60,9 @@ function loadTool() {
     healthPath: raw.healthPath || "/api/health",
     externalLinks: links,
     crashMessage: raw.crashMessage || "Your data on this computer is safe.",
+    // How the window signs in on first load (tool.json "startup": a login code, or the install key on a path). Without it
+    // startupUrl() opened "/" with no session, so a tool that needs one said "not signed in" / install_key_required on every launch.
+    startup: raw.startup && typeof raw.startup === "object" ? raw.startup : null,
   };
 }
 
