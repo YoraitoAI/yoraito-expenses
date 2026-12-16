@@ -2048,7 +2048,7 @@ mcp = [
 
 [[package]]
 name = "yoraito-expenses"
-version = "0.1.0a1"
+version = "0.1.0a5"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },

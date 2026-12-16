@@ -151,8 +151,7 @@ connector reads), and the consent flow against a stand-in browser. Try it on a X
 
 ### AI help with receipts and categories (off unless you turn it on)
 
-Set `YORAITO_EXPENSES_AI` to `local` (a model on this computer, such as Ollama) or `cloud`, plus `YORAITO_EXPENSES_LLM_MODEL`
-(and `YORAITO_EXPENSES_LLM_API_KEY` for a cloud provider). `local` refuses any address that is not this computer.
+In the web or desktop app, open **AI settings** in the header to choose Off, Ollama (local), an OpenAI-compatible server or Anthropic, with a model, base URL, API key and optional spend cap. Settings are saved only on this computer; the API key is never shown again. For a server deployment the same options can be supplied with `YORAITO_EXPENSES_AI` (`local` or `cloud`) and `YORAITO_EXPENSES_LLM_*` variables. `local` refuses any address that is not this computer.
 
 - **Reading a receipt:** an "AI help" button asks the model to read the OCR text. It fills only what OCR left blank.
 - **Category for a new vendor:** when no vendor rule and no earlier expense knows the vendor, the model is asked once per

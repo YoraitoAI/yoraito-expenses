@@ -3,6 +3,7 @@ import { api } from "./api";
 import { type ActivityFeed, loadSeen, unreadCount } from "./activity";
 import { canOpen } from "./access";
 import { type SessionUser, isAdmin, toIdentity } from "./auth";
+import { AiSettingsPanel } from "./components/AiSettingsPanel";
 import { BudgetsPage } from "./components/BudgetsPage";
 import { ActivityPage } from "./components/ActivityPage";
 import { AccountingPage } from "./components/AccountingPage";
@@ -60,6 +61,7 @@ export default function App({ session }: { session?: Session }) {
   const identity = useMemo<Identity>(() => (session ? toIdentity(session.user) : typed), [session, typed]);
   const [hash, setHash] = useState(window.location.hash);
   const [config, setConfig] = useState<Config | null>(null);
+  const [aiOpen, setAiOpen] = useState(false);
 
   useEffect(() => {
     const onHash = () => setHash(window.location.hash);
@@ -160,6 +162,11 @@ export default function App({ session }: { session?: Session }) {
               );
             })}
           </nav>
+          {(!session || isAdmin(session.user)) && (
+            <button type="button" onClick={() => setAiOpen(true)} className="inline-flex min-h-[36px] items-center rounded-lg px-2.5 text-sm text-muted hover:bg-faint hover:text-ink">
+              AI settings
+            </button>
+          )}
           <a href="#/new" className={btnPrimary}>
             New expense
           </a>
@@ -215,6 +222,10 @@ export default function App({ session }: { session?: Session }) {
           <ExpenseList identity={acting} />
         )}
       </main>
+      {aiOpen && (
+        <AiSettingsPanel identity={identity} onClose={() => setAiOpen(false)}
+          onSaved={() => api<Config>("/api/config", identity).then(setConfig).catch(() => setConfig(null))} />
+      )}
     </div>
   );
 }

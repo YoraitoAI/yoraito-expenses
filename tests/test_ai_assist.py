@@ -525,3 +525,25 @@ def test_the_scan_of_a_receipt_falls_back_to_the_model_for_its_category(svc, tmp
     svc.set_vendor_rule(CAROL, "bottle", "meals")
     again = client.get(f"/api/receipts/{sha}/scan", headers=H).json()["category_suggestion"]
     assert again["confidence"] == "high" and "source" not in again and len(fake.bodies) == 1
+
+
+def test_ai_settings_api_saves_and_updates_config(svc):
+    client = TestClient(create_app(svc, guard=False))
+    assert client.get("/api/ai/settings").json()["configured"] is False
+    bad = client.post("/api/ai/settings", json={"choice": "openai_cloud", "model": "gpt-x"})
+    assert bad.status_code == 400
+    saved = client.post("/api/ai/settings", json={"choice": "openai_cloud", "model": "gpt-x", "api_key": "sk-test-secret"})
+    assert saved.status_code == 200 and saved.json()["configured"] is True
+    assert "sk-test-secret" not in saved.text
+    status = client.get("/api/ai/settings").json()
+    assert status["choice"] == "openai_cloud" and status["api_key_saved"] is True
+    assert "sk-test-secret" not in str(status)
+    assert client.get("/api/config").json()["ai"] == {"mode": "cloud", "provider": "openai", "model": "gpt-x", "local": False}
+    # Saving a new model keeps the saved key; turning AI off clears the assistant.
+    kept = client.post("/api/ai/settings", json={"choice": "openai_cloud", "model": "gpt-y"})
+    assert kept.status_code == 200 and kept.json()["configured"] is True
+    off = client.post("/api/ai/settings", json={"choice": "off"})
+    assert off.status_code == 200 and off.json()["configured"] is False
+    assert client.get("/api/config").json()["ai"] is None
+    local = client.post("/api/ai/settings", json={"choice": "ollama", "model": "qwen2.5:3b"})
+    assert local.status_code == 200 and local.json()["configured"] is True and local.json()["local"] is True

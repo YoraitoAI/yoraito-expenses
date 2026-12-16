@@ -28,7 +28,7 @@ from yoraito_core.mcp.values import jsonable
 from yoraito_core.secretstore import KeyringSecretStore
 from yoraito_core.storage import SnapshotStore
 
-from . import __version__, accounting_link as accounting_mod, activity, ai_assist, auth_web, cards, evidence, export, journals as journals_mod, mailbox as mailbox_mod, notify, receipts, report_pdf, reports, snapshots, visibility, webauth
+from . import __version__, accounting_link as accounting_mod, activity, ai_assist, ai_config, auth_web, cards, evidence, export, journals as journals_mod, mailbox as mailbox_mod, notify, receipts, report_pdf, reports, snapshots, visibility, webauth
 from . import notify_email, resets as resets_mod
 from . import trips as trips_mod
 from .capture import ScanService, review
@@ -160,33 +160,15 @@ def allowed_hosts(env: dict[str, str]) -> list[str]:
 
 
 def _assistant_from_env() -> ai_assist.Assistant | None:
-    """The AI assistant if the company turned it on (YORAITO_EXPENSES_AI), else None."""
+    """The AI assistant from saved AI settings or YORAITO_EXPENSES_AI* environment, else None."""
     try:
-        settings = ai_assist.settings_from_env(dict(os.environ))
+        return ai_config.build_assistant()
     except ai_assist.AiConfigError as exc:
         raise SystemExit(str(exc)) from None
-    return ai_assist.Assistant(ai_assist.build_llm(settings, dict(os.environ)), settings) if settings else None
 
 
 def public_port(listening: int, env: dict[str, str] | None = None) -> int:
     """The port the browser uses to reach the daemon."""
-    raw = ((env if env is not None else os.environ).get("YORAITO_EXPENSES_PUBLIC_PORT") or "").strip()
-    if not raw:
-        return listening
-    if not raw.isdigit() or not 1 <= int(raw) <= 65535:
-        raise SystemExit(f"YORAITO_EXPENSES_PUBLIC_PORT must be a port number from 1 to 65535, not {raw!r}")
-    return int(raw)
-
-
-def _assistant_from_env() -> ai_assist.Assistant | None:
-    try:
-        settings = ai_assist.settings_from_env(dict(os.environ))
-    except ai_assist.AiConfigError as exc:
-        raise SystemExit(str(exc)) from None
-    return ai_assist.Assistant(ai_assist.build_llm(settings, dict(os.environ)), settings) if settings else None
-
-
-def public_port(listening: int, env: dict[str, str] | None = None) -> int:
     raw = ((env if env is not None else os.environ).get("YORAITO_EXPENSES_PUBLIC_PORT") or "").strip()
     if not raw:
         return listening
@@ -209,6 +191,12 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
     svc = service or default_service()
     scans = scans or ScanService()
     app = FastAPI(title="yoraito-expenses", version=__version__)
+    if assistant is None:
+        try:
+            assistant = ai_config.build_assistant()
+        except ai_assist.AiConfigError as exc:
+            raise SystemExit(str(exc)) from None
+    ai_state = {"assistant": assistant}
     install_key = _install_key()
     # Per-user sign-in (YORAITO_EXPENSES_AUTH=users): identity and roles come from accounts, not from request headers.
     mode = (os.environ.get("YORAITO_EXPENSES_AUTH") or "headers").strip().lower()
@@ -280,7 +268,29 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
                 "budget_warn_pct": str(svc.policy.budget_warn_pct), "budget_block_pct": str(svc.policy.budget_block_pct),
                 "mileage_rate": str(svc.policy.mileage_rate), "mileage_unit": svc.policy.mileage_unit,
                 "auth": "users" if users is not None else "headers",
-                "ai": assistant.describe() if assistant else None}
+                "ai": ai_state["assistant"].describe() if ai_state["assistant"] else None}
+
+    @app.get("/api/ai/settings")
+    def ai_settings_get():
+        return ai_config.public_status()
+
+    @app.post("/api/ai/settings")
+    def ai_settings_save(body: dict = Body(...)):
+        who = auth_web.current_identity.get()
+        if isinstance(who, auth_web.Identity) and "admin" not in who.roles:
+            raise HTTPException(403, "Only an administrator can change AI settings.")
+        try:
+            status = ai_config.save_settings(
+                str(body.get("choice") or "off"), str(body.get("model") or ""),
+                str(body.get("base_url") or ""), str(body.get("api_key") or ""),
+                str(body.get("max_usd") or ""), bool(body.get("clear_api_key")))
+        except (ai_assist.AiConfigError, ValueError) as error:
+            raise HTTPException(400, str(error)) from None
+        try:
+            ai_state["assistant"] = ai_config.build_assistant()
+        except ai_assist.AiConfigError as error:
+            raise HTTPException(400, str(error)) from None
+        return {**status, "saved": True}
 
     @app.get("/api/summary")
     def summary(x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
@@ -716,25 +726,26 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
     def suggest_with_ai(who: Callable[[], Actor], vendor: str | None) -> dict | None:
         """Rules and history first. Only when they know nothing, and AI is on, ask the model about the vendor name.
         The answer is a low-confidence suggestion a person confirms; a failed call is simply no suggestion."""
+        current = ai_state["assistant"]
         own = svc.suggest_category(vendor)
-        if own is not None or assistant is None or not ai_assist.tidy_vendor(vendor):
+        if own is not None or current is None or not ai_assist.tidy_vendor(vendor):
             return own
         key = ai_assist.tidy_vendor(vendor).casefold()
         if key not in ai_categories:
             try:
-                ai_categories[key] = assistant.categorize(vendor, list(svc.categories().values()))
+                ai_categories[key] = current.categorize(vendor, list(svc.categories().values()))
             except (AiPolicyError, LLMError):
                 return None  # not remembered, so it is tried again later
-            desc = assistant.describe()
+            desc = current.describe()
             svc.log.append("ai.categorize", f"vendor:{key[:40]}", who().user_id,
                            {"provider": desc["provider"], "model": desc["model"], "local": desc["local"],
                             "answered": ai_categories[key] is not None})
         found = ai_categories[key]
         if found is None:
             return None
-        where = "on this computer" if assistant.describe()["local"] else "by a cloud provider"
+        where = "on this computer" if current.describe()["local"] else "by a cloud provider"
         return {"category_id": found, "confidence": "low", "source": "ai",
-                "reason": f"suggested by the AI model ({assistant.describe()['model']}, run {where}) from the vendor name alone"}
+                "reason": f"suggested by the AI model ({current.describe()['model']}, run {where}) from the vendor name alone"}
 
     @app.get("/api/categories/suggest")
     def suggest_category(vendor: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
@@ -858,20 +869,21 @@ def create_app(service: ExpenseService | None = None, *, port: int | None = None
     def assist_receipt(sha256: str, x_yoraito_user: str | None = Header(None), x_yoraito_roles: str | None = Header(None)):
         """Ask the configured AI model to read this receipt's OCR text. A suggestion only; see ai_assist.py."""
         actor = _actor(x_yoraito_user, x_yoraito_roles)
-        if assistant is None:
-            raise HTTPException(501, "AI help is not turned on. Set YORAITO_EXPENSES_AI to local or cloud (see the README).")
+        current = ai_state["assistant"]
+        if current is None:
+            raise HTTPException(501, "AI help is not turned on. Open AI settings to choose a model (or set YORAITO_EXPENSES_AI).")
         if receipts.find(sha256) is None:
             raise HTTPException(404, "no such receipt")
         scan = scans.result(sha256)
         if scan is None:
             raise HTTPException(409, "the receipt has not finished being read yet")
         try:
-            result = assistant.read_receipt(ai_assist.receipt_text(scan), list(svc.categories().values()))
+            result = current.read_receipt(ai_assist.receipt_text(scan), list(svc.categories().values()))
         except AiPolicyError as exc:
             raise HTTPException(409, str(exc)) from None
         except LLMError as exc:
             raise HTTPException(502, f"the AI model could not be reached or answered badly: {exc}") from None
-        desc = assistant.describe()
+        desc = current.describe()
         # Audit: who used which model, whether it was local, how much text, which fields came back. Never the text or reply.
         svc.log.append("ai.assist", sha256, actor.user_id, {"provider": desc["provider"], "model": desc["model"],
                                                             "local": desc["local"], "chars": result["chars"],
